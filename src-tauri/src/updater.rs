@@ -7,7 +7,7 @@ use tauri::Emitter;
 use url::Url;
 
 const LATEST_MANIFEST_URL: &str =
-  "https://github.com/dentaatk/multi-agent-account-manager/releases/latest/download/latest.json";
+  "https://update.gmblh.online/musgosip.json";
 const GITHUB_LATEST_API_URL: &str =
   "https://api.github.com/repos/dentaatk/multi-agent-account-manager/releases/latest";
 const RELEASES_PAGE_URL: &str =
@@ -162,7 +162,8 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 
 fn is_allowed_github_host(host: &str) -> bool {
   let lower = host.to_ascii_lowercase();
-  lower == "github.com"
+  lower == "update.gmblh.online"
+    || lower == "github.com"
     || lower.ends_with(".github.com")
     || lower == "githubusercontent.com"
     || lower.ends_with(".githubusercontent.com")

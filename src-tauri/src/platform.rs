@@ -369,12 +369,34 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
   if !SUPPORTS_ACCOUNT_PROXY {
     return Err("Platform saat ini tidak mendukung proksi akun".to_string());
   }
-  let invalid = || "Masukkan alamat proksi yang valid (http:// atau socks5://, mendukung user:pass@host:port)".to_string();
+  let invalid = || "Masukkan alamat proksi yang valid (http/https/socks5, host:port, host:port:user:pass, atau user:pass@host:port)".to_string();
   if raw.bytes().any(|byte| byte.is_ascii_whitespace()) {
     return Err(invalid());
   }
+  // Normalize bare formats: host:port, host:port:user:pass, user:pass@host:port
+  let normalized;
+  let raw = if raw.contains("://") {
+    raw
+  } else if raw.contains('@') {
+    normalized = format!("http://{raw}");
+    &normalized
+  } else {
+    let parts: Vec<&str> = raw.splitn(4, ':').collect();
+    if parts.len() == 4 && parts[1].bytes().all(|b| b.is_ascii_digit()) && !parts[1].is_empty() {
+      let enc = |v: &str| v.replace('%', "%25").replace('@', "%40").replace(':', "%3A").replace('/', "%2F").replace('?', "%3F").replace('#', "%23");
+      normalized = format!("http://{}:{}@{}:{}", enc(parts[2]), enc(parts[3]), parts[0], parts[1]);
+      &normalized
+    } else if parts.len() == 2 {
+      normalized = format!("http://{raw}");
+      &normalized
+    } else {
+      return Err(invalid());
+    }
+  };
   let scheme_len = if raw.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://")) {
     7
+  } else if raw.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://")) {
+    8
   } else if raw.get(..9).is_some_and(|prefix| prefix.eq_ignore_ascii_case("socks5://")) {
     9
   } else if raw.get(..10).is_some_and(|prefix| prefix.eq_ignore_ascii_case("socks5h://")) {
@@ -399,7 +421,7 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
     return Err(invalid());
   }
   let parsed = url::Url::parse(raw).map_err(|_| invalid())?;
-  if !matches!(parsed.scheme(), "http" | "socks5" | "socks5h")
+  if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h")
     || parsed.host().is_none()
     || !parsed.port_or_known_default().is_some_and(|port| port != 0)
     || !matches!(parsed.path(), "" | "/")
@@ -3714,6 +3736,16 @@ mod tests {
 
     let http_auth = parse_account_proxy("http://user:pass@127.0.0.1:7890").unwrap().unwrap();
     assert_eq!(format_account_proxy(&http_auth), "http://user:pass@127.0.0.1:7890");
+    for (raw, want) in [
+      ("https://user:pass@127.0.0.1:7890", "http://user:pass@127.0.0.1:7890"),
+      ("127.0.0.1:7890", "http://127.0.0.1:7890"),
+      ("127.0.0.1:7890:user:pass", "http://user:pass@127.0.0.1:7890"),
+      ("user:pass@127.0.0.1:7890", "http://user:pass@127.0.0.1:7890"),
+      ("proxy.example.com:6361:alice:s3cret", "http://alice:s3cret@proxy.example.com:6361"),
+    ] {
+      let parsed = parse_account_proxy(raw).unwrap().unwrap();
+      assert_eq!(format_account_proxy(&parsed), want, "{raw}");
+    }
 
     let resin_tpl = parse_account_proxy("http://{account}:tok@127.0.0.1:2260").unwrap().unwrap();
     let formatted_tpl = format_account_proxy(&resin_tpl);
@@ -3739,7 +3771,6 @@ mod tests {
       "http://[::1]",
       "http://[::1]/",
       "http://127.0.0.1:0",
-      "https://127.0.0.1:7890",
       "http://127.0.0.1:7890/path",
       "http://127.0.0.1:7890?a=1",
       "http://127.0.0.1:7890#frag",
