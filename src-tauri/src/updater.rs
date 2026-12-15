@@ -975,7 +975,7 @@ struct RemoteCommunityConfig {
 
 fn fallback_community_qr() -> CommunityQrInfo {
   CommunityQrInfo {
-    title: "Bergabung dengan komunitas AI Diehao".to_string(),
+    title: "Bergabung dengan komunitas AI MusGosip".to_string(),
     subtitle: "Laporkan masalah, minta integrasi AI, atau bagikan tips pengelolaan banyak akun.".to_string(),
     qr_data_url: None,
     wechat_qr_data_url: None,

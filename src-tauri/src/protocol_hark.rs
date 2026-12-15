@@ -218,7 +218,7 @@ fn parse_hark_billing_summary(node: &Value) -> Option<(Option<String>, Option<u8
           plan_value: plan_value.clone(),
           plan_subtext: format_hark_reset_iso(m.get("dailyResetsAt").and_then(|v| v.as_str())),
           plan_used_percent: Some(dp),
-          extra_label: monthly_pct.map(|_| "每月上限".to_string()),
+          extra_label: monthly_pct.map(|_| "Batas bulanan".to_string()),
           extra_value: monthly_pct.map(|mp| format!("Terpakai {mp}%")),
           extra_subtext: monthly_pct
             .and_then(|_| format_hark_reset_iso(m.get("poolResetsAt").and_then(|v| v.as_str()))),
@@ -228,9 +228,9 @@ fn parse_hark_billing_summary(node: &Value) -> Option<(Option<String>, Option<u8
       }
       if let Some(mp) = monthly_pct {
         let plan_label = if short_plan.is_empty() {
-          "每月上限".to_string()
+          "Batas bulanan".to_string()
         } else {
-          format!("{short_plan} · 每月")
+          format!("{short_plan} · Bulanan")
         };
         let plan_value = format!("Terpakai {mp}%");
         let rem = 100u8.saturating_sub(mp);
@@ -297,7 +297,7 @@ fn parse_hark_billing_summary(node: &Value) -> Option<(Option<String>, Option<u8
       rem_pct = Some(100u8.saturating_sub(up));
       plan_val = format!("Terpakai {up}%");
     } else if let Some(r) = rem {
-      plan_val = format!("剩余 {}", r.round() as i64);
+      plan_val = format!("Sisa {}", r.round() as i64);
     }
     let detail = QuotaDetail {
       plan_label: plan_name.to_string(),
@@ -2201,7 +2201,7 @@ mod tests {
     assert_eq!(rem, Some(75));
     assert_eq!(detail.plan_label, "Pro · Harian");
     assert_eq!(detail.plan_used_percent, Some(25));
-    assert_eq!(detail.extra_label.as_deref(), Some("每月上限"));
+    assert_eq!(detail.extra_label.as_deref(), Some("Batas bulanan"));
     assert_eq!(detail.extra_value.as_deref(), Some("Terpakai 8%"));
     assert_eq!(detail.extra_used_percent, Some(8));
   }

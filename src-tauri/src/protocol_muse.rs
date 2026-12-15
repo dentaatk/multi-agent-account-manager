@@ -266,15 +266,15 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
     .map(ToString::to_string);
   let plan_value = raw_val.unwrap_or_else(|| {
     if state_str == "UNLIMITED" {
-      "无限额度".to_string()
+      "Kuota tanpa batas".to_string()
     } else if let Some(up) = plan_used_percent {
       format!("Terpakai {up}%")
     } else if q_status == "DEPLETED" {
-      "已用尽".to_string()
+      "Kuota habis".to_string()
     } else if q_status == "LOW" {
-      "额度偏低".to_string()
+      "Kuota menipis".to_string()
     } else {
-      "额度充足".to_string()
+      "Kuota cukup".to_string()
     }
   });
 

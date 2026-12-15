@@ -65,11 +65,11 @@ if "- sdk: AVFoundation.framework" not in text:
     if anchor in text:
         text = text.replace(anchor, anchor + "      - sdk: AVFoundation.framework\n", 1)
 
-text = text.replace("      PRODUCT_NAME: Diehao\n", "      PRODUCT_NAME: AccountManager\n")
+text = text.replace("      PRODUCT_NAME: MusGosip\n", "      PRODUCT_NAME: AccountManager\n")
 if "        CFBundleDisplayName:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        CFBundleDisplayName: Diehao\n        LSRequiresIPhoneOS: true\n",
+        "        CFBundleDisplayName: MusGosip\n        LSRequiresIPhoneOS: true\n",
         1,
     )
 if "        NSLocalNetworkUsageDescription:" not in text:

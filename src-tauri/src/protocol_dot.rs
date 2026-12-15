@@ -1543,12 +1543,12 @@ fn parse_i64_field(v: Option<&Value>) -> Option<i64> {
 
 fn format_dot_window_labels(window_seconds: Option<u64>, is_secondary: bool) -> (&'static str, &'static str) {
   match window_seconds {
-    Some(s) if s <= 21_600 => ("5小时", "5h"),
-    Some(s) if s <= 90_000 => ("Hari ini", "日"),
-    Some(s) if s <= 691_200 => ("周限额", "周"),
-    Some(_) => ("月限额", "月"),
-    None if is_secondary => ("周限额", "周"),
-    None => ("5小时", "5h"),
+    Some(s) if s <= 21_600 => ("5 jam", "5j"),
+    Some(s) if s <= 90_000 => ("Hari ini", "Hr"),
+    Some(s) if s <= 691_200 => ("Batas mingguan", "Mg"),
+    Some(_) => ("Batas bulanan", "Bl"),
+    None if is_secondary => ("Batas mingguan", "Mg"),
+    None => ("5 jam", "5j"),
   }
 }
 

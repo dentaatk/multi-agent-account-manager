@@ -568,31 +568,72 @@ pub struct PromptTemplate {
   pub content: String,
 }
 
+
+/// Terjemahkan label bawaan lama berbahasa Mandarin yang sudah tersimpan
+/// di data pengguna menjadi bahasa Indonesia. Hanya label persis/awalan
+/// bawaan aplikasi; isi buatan pengguna tidak diubah.
+pub fn translate_legacy_label(value: &str) -> String {
+  let exact = match value.trim() {
+    "待登录账号" => Some("Akun belum login"),
+    "已登录账号" => Some("Akun sudah login"),
+    "无限额度" => Some("Kuota tanpa batas"),
+    "已用尽" | "额度已用尽" => Some("Kuota habis"),
+    "已用尽（剩余 0）" => Some("Habis (sisa 0)"),
+    "额度偏低" => Some("Kuota menipis"),
+    "额度充足" => Some("Kuota cukup"),
+    "每月上限" => Some("Batas bulanan"),
+    "周限额" => Some("Batas mingguan"),
+    "月限额" => Some("Batas bulanan"),
+    "5小时" => Some("5 jam"),
+    "正在同步额度…" => Some("Menyinkronkan kuota…"),
+    "协议已连接" => Some("Jalur langsung terhubung"),
+    "方案初稿" => Some("Draf awal"),
+    "综合定稿" => Some("Hasil akhir"),
+    "交叉评审" => Some("Tinjauan silang"),
+    _ => None,
+  };
+  if let Some(v) = exact {
+    return v.to_string();
+  }
+  let mut out = value.to_string();
+  for (zh, id) in [
+    ("剩余额度 ", "Sisa kuota "),
+    ("剩余 ", "Sisa "),
+    ("（剩余 ", " (sisa "),
+    (" 积分", " poin"),
+    (" · 每月", " · Bulanan"),
+    ("Kuota 赠送", "Kuota bonus"),
+  ] {
+    out = out.replace(zh, id);
+  }
+  out
+}
+
 pub fn default_prompt_templates() -> Vec<PromptTemplate> {
   vec![
     PromptTemplate {
       id: "builtin-sum".to_string(),
       shortcut: "sum".to_string(),
       title: "Ringkasan poin utama".to_string(),
-      content: "请用条理清晰的分点方式总结以上内容的核心结论、关键数据与待办事项：\n".to_string(),
+      content: "Ringkas isi di atas dengan poin-poin yang rapi: kesimpulan utama, data penting, dan hal yang perlu dikerjakan:\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-tr".to_string(),
       shortcut: "tr".to_string(),
-      title: "Terjemahan profesional Mandarin–Inggris".to_string(),
-      content: "请将以下内容自然准确地翻译为简体中文（如原文已是中文则译为地道英文），保留专业术语：\n".to_string(),
+      title: "Terjemahan profesional Indonesia–Inggris".to_string(),
+      content: "Terjemahkan teks berikut secara alami dan akurat ke bahasa Indonesia (kalau aslinya sudah bahasa Indonesia, terjemahkan ke bahasa Inggris yang natural), pertahankan istilah teknisnya:\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-code".to_string(),
       shortcut: "code".to_string(),
       title: "Tinjauan dan optimasi kode".to_string(),
-      content: "请审查以下代码或报错信息，指出潜在 bug、性能隐患并给出直接可运行的修改方案：\n".to_string(),
+      content: "Tinjau kode atau pesan error berikut, tunjukkan potensi bug dan masalah performa, lalu berikan perbaikan yang langsung bisa dijalankan:\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-polish".to_string(),
       shortcut: "polish".to_string(),
       title: "Penyuntingan dan peringkasan teks".to_string(),
-      content: "请在不改变原意的前提下润色以下文案，使表达更简洁、专业且重点突出：\n".to_string(),
+      content: "Sunting teks berikut tanpa mengubah maknanya, buat lebih ringkas, profesional, dan fokus pada poin utama:\n".to_string(),
     },
   ]
 }
@@ -1810,11 +1851,51 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     .and_then(|v| serde_json::from_value::<Vec<ProxyPool>>(v.clone()).ok())
     .unwrap_or_default();
 
-  let prompt_templates = root
+  let mut prompt_templates = root
     .get("promptTemplates")
     .or_else(|| root.get("prompt_templates"))
     .and_then(|v| serde_json::from_value::<Vec<PromptTemplate>>(v.clone()).ok())
     .unwrap_or_else(default_prompt_templates);
+  // Migrasi template bawaan lama (isi Mandarin) ke bahasa Indonesia,
+  // hanya bila pengguna belum mengubah isinya sendiri.
+  for tpl in &mut prompt_templates {
+    if let Some(fresh) = default_prompt_templates().into_iter().find(|d| d.id == tpl.id) {
+      let is_legacy = tpl.content.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+      if is_legacy {
+        tpl.title = fresh.title;
+        tpl.content = fresh.content;
+        dirty = true;
+      }
+    }
+  }
+  for acc in &mut accounts {
+    let alias = translate_legacy_label(&acc.alias);
+    if alias != acc.alias { acc.alias = alias; dirty = true; }
+    if let Some(q) = &acc.quota_text {
+      let nq = translate_legacy_label(q);
+      if nq != *q { acc.quota_text = Some(nq); dirty = true; }
+    }
+    if let Some(d) = &mut acc.quota_detail {
+      for field in [&mut d.plan_label, &mut d.plan_value] {
+        let nv = translate_legacy_label(field);
+        if nv != *field { *field = nv; dirty = true; }
+      }
+      if let Some(extra) = &d.extra_label {
+        let nv = translate_legacy_label(extra);
+        if nv != *extra { d.extra_label = Some(nv); dirty = true; }
+      }
+      if let Some(extra) = &d.extra_value {
+        let nv = translate_legacy_label(extra);
+        if nv != *extra { d.extra_value = Some(nv); dirty = true; }
+      }
+      for slot in [&mut d.plan_subtext, &mut d.extra_subtext] {
+        if let Some(v) = slot.as_deref() {
+          let nv = translate_legacy_label(v);
+          if nv != v { *slot = Some(nv); dirty = true; }
+        }
+      }
+    }
+  }
 
   Ok((
     AccountsStoreFile {

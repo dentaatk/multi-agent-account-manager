@@ -7,16 +7,16 @@ Versi jalur langsung ringan: daftar akun, kuota, dan chat grup antar akun AI tan
 > **Catatan Terjemahan & Kredit**  
 > Repositori ini merupakan terjemahan Bahasa Indonesia dari proyek asli **[ldjx7/multi-agent-account-manager](https://github.com/ldjx7/multi-agent-account-manager/)** karena repositori aslinya belum menyediakan dukungan Bahasa Indonesia. Kredit penuh atas pengembangan aplikasi ini diberikan kepada penulis asli ([ldjx7](https://github.com/ldjx7)).
 
-## Gabung Komunitas AI "Diehao"
+## Gabung Komunitas AI "MusGosip"
 
 <p>
-  <img src="public/community-qr.jpg" alt="Kode QR Grup QQ Diehao" width="220" />
-  <img src="public/community-wechat-qr.jpg" alt="Kode QR Grup WeChat Diehao" width="220" />
+  <img src="public/community-qr.jpg" alt="Kode QR Grup QQ MusGosip" width="220" />
+  <img src="public/community-wechat-qr.jpg" alt="Kode QR Grup WeChat MusGosip" width="220" />
 </p>
 
 > Laporan masalah · Permintaan adaptasi platform AI baru · Diskusi cara pakai multi-akun｜Grup QQ **`1134249277`** · Pindai QR WeChat untuk bergabung · [Grup Telegram](https://t.me/+MvesIGdQFGxiODk9)
 
-Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / Windows / Android / iOS) yang dibangun dengan Tauri 2. Nama aplikasi setelah dipasang adalah **Diehao**.
+Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / Windows / Android / iOS) yang dibangun dengan Tauri 2. Nama aplikasi setelah dipasang adalah **MusGosip**.
 
 ## Layanan yang Didukung & Fitur Utama
 
@@ -111,7 +111,7 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
    ```
 
 2. Klik **"Uji Kecepatan Semua"** untuk memeriksa latensi node secara massal, centang akun yang ingin ditautkan (mendukung penerapan otomatis zona waktu default), lalu simpan.
-3. Diehao akan memprioritaskan penetapan node keluar tetap untuk akun dalam pool yang sama (routing lengket) dan otomatis melakukan failover jika node bermasalah. Ikon pada kartu akun akan menampilkan status proxy online/offline/belum dikonfigurasi. Dengan format `http://{account}:TOKEN@host:port` dari gateway pool proxy [Resin](https://github.com/Resinat/Resin), Anda tidak perlu lagi memelihara skrip aturan multi-port secara manual.
+3. MusGosip akan memprioritaskan penetapan node keluar tetap untuk akun dalam pool yang sama (routing lengket) dan otomatis melakukan failover jika node bermasalah. Ikon pada kartu akun akan menampilkan status proxy online/offline/belum dikonfigurasi. Dengan format `http://{account}:TOKEN@host:port` dari gateway pool proxy [Resin](https://github.com/Resinat/Resin), Anda tidak perlu lagi memelihara skrip aturan multi-port secara manual.
 
 #### Cara 2: Menautkan Multi-Port Clash Verge per Akun (Windows / macOS)
 
@@ -152,7 +152,7 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
    <p align="center">
      <img src="docs/screenshots/clash-verge-groups.jpg" alt="Pilih node berbeda untuk setiap grup kebijakan akun di Clash Verge" width="76%" />
    </p>
-3. **Tautkan Port di Diehao dan Uji**: Buka **"Pengaturan Akun"** pada akun terkait di Diehao, isi alamat proxy lokal pada **"Proxy HTTP CONNECT"** (misalnya `http://127.0.0.1:17891` – `http://127.0.0.1:17895`, setiap port mewakili satu node keluar), lalu klik **"Uji Koneksi"** hingga berhasil; Anda juga dapat mengatur **"Zona Waktu Kustom"** di bawahnya sesuai kebutuhan.
+3. **Tautkan Port di MusGosip dan Uji**: Buka **"Pengaturan Akun"** pada akun terkait di MusGosip, isi alamat proxy lokal pada **"Proxy HTTP CONNECT"** (misalnya `http://127.0.0.1:17891` – `http://127.0.0.1:17895`, setiap port mewakili satu node keluar), lalu klik **"Uji Koneksi"** hingga berhasil; Anda juga dapat mengatur **"Zona Waktu Kustom"** di bawahnya sesuai kebutuhan.
 
 > **Catatan Platform**: Karena batasan mekanisme sistem Android, konfigurasi proxy terpisah per akun belum didukung di Android; Shadowrocket di macOS / iOS tidak mendukung pemisahan traffic berdasarkan port, sehingga disarankan menggunakan klien berbasis Clash yang mendukung multi `listeners` inbound dengan logika konfigurasi yang serupa.
 
@@ -214,19 +214,19 @@ Buka [Rilis GitHub](https://github.com/ldjx7/multi-agent-account-manager/release
 
 ### Catatan Pemasangan macOS
 
-1. **Seret ke Folder Aplikasi (Applications)**: Setelah membuka `account-manager-macos-universal.dmg`, pastikan untuk menyeret `Diehao.app` ke folder `/Applications` sebelum menjalankannya. Jangan menjalankan langsung dari DMG yang sedang terpasang, karena pembaruan otomatis dalam aplikasi tidak dapat menulis penggantian dan akan membuka folder hasil ekstrak untuk penggantian manual.
-2. **Peringatan `"Diehao" rusak dan tidak dapat dibuka` atau `Pengembang tidak dapat diverifikasi`** (pesan asli macOS: `"Diehao" is damaged and can't be opened` / `Developer cannot be verified`):
+1. **Seret ke Folder Aplikasi (Applications)**: Setelah membuka `account-manager-macos-universal.dmg`, pastikan untuk menyeret `MusGosip.app` ke folder `/Applications` sebelum menjalankannya. Jangan menjalankan langsung dari DMG yang sedang terpasang, karena pembaruan otomatis dalam aplikasi tidak dapat menulis penggantian dan akan membuka folder hasil ekstrak untuk penggantian manual.
+2. **Peringatan `"MusGosip" rusak dan tidak dapat dibuka` atau `Pengembang tidak dapat diverifikasi`** (pesan asli macOS: `"MusGosip" is damaged and can't be opened` / `Developer cannot be verified`):
    - Karena tidak ditandatangani dengan sertifikat pengembang berbayar Apple dan Notarization, macOS Gatekeeper menambahkan atribut karantina `com.apple.quarantine` pada aplikasi yang diunduh dari browser sehingga memicu peringatan "rusak".
    - **Solusi 1 (Disarankan, hapus atribut karantina via Terminal)**:
 
      ```bash
-     xattr -rd com.apple.quarantine /Applications/Diehao.app
+     xattr -rd com.apple.quarantine /Applications/MusGosip.app
      ```
 
      Jika muncul pesan izin tidak mencukupi, gunakan:
 
      ```bash
-     sudo xattr -rd com.apple.quarantine /Applications/Diehao.app
+     sudo xattr -rd com.apple.quarantine /Applications/MusGosip.app
      ```
 
    - **Solusi 2 (Izinkan melalui Pengaturan Sistem)**: Klik "Batal" terlebih dahulu, lalu buka **Pengaturan Sistem → Privasi & Keamanan**, gulir ke bagian bawah untuk menemukan peringatan yang diblokir, dan klik **"Tetap Buka"**.
@@ -296,5 +296,5 @@ cd relay-worker && npx wrangler deploy
 ## Referensi & Ucapan Terima Kasih
 
 - [qybaihe/botark](https://github.com/qybaihe/botark): Menjadi referensi konsep workbench koneksi langsung protokol asli untuk menyempurnakan kemampuan Muse (Noise + Protobuf), kirim/terima sesi asli Hark, dan pengiriman protokol rich media.
-- [Resinat/Resin](https://github.com/Resinat/Resin): Menjadi referensi desain routing lengket gateway pool proxy dan pemisahan sesi `{account}` untuk membangun pool proxy router bawaan Diehao serta mekanisme failover otomatis.
+- [Resinat/Resin](https://github.com/Resinat/Resin): Menjadi referensi desain routing lengket gateway pool proxy dan pemisahan sesi `{account}` untuk membangun pool proxy router bawaan MusGosip serta mekanisme failover otomatis.
 - Proyek ini bergabung dengan dan berterima kasih kepada komunitas sumber terbuka [LINUX DO](https://linux.do/), serta dirilis di bawah lisensi [Apache-2.0](LICENSE).

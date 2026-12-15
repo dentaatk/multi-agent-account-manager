@@ -34,7 +34,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "MusGosip";
 const MAX_GROUP_MEMBERS: usize = 30;
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
@@ -411,7 +411,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     const BAD_EMAIL_RE = /^(?:support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
     const EMAIL_STRICT_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
     const PROVIDER_EMAIL_RE = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|meta\.com|facebook\.com)$/i;
-    const BAD_NAME_RE = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
+    const BAD_NAME_RE = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|Akun belum login|Akun sudah login|通用|设置)$/i;
     const isGoodEmail = (s) => {
       if (typeof s !== 'string') return false;
       const clean = s.trim().toLowerCase();
@@ -500,14 +500,14 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               planValue: 'Terpakai ' + dailyPct + '%',
               planSubtext: formatHarkReset(meters.dailyResetsAt),
               planUsedPercent: dailyPct,
-              extraLabel: hasMonthly ? '每月上限' : null,
+              extraLabel: hasMonthly ? 'Batas bulanan' : null,
               extraValue: hasMonthly ? ('Terpakai ' + monthlyPct + '%') : null,
               extraSubtext: hasMonthly ? formatHarkReset(meters.poolResetsAt) : null,
               extraUsedPercent: monthlyPct
             };
           }
           return {
-            planLabel: shortPlan ? (shortPlan + ' · 每月') : '每月上限',
+            planLabel: shortPlan ? (shortPlan + ' · 每月') : 'Batas bulanan',
             planValue: 'Terpakai ' + monthlyPct + '%',
             planSubtext: formatHarkReset(meters.poolResetsAt),
             planUsedPercent: monthlyPct,
@@ -532,7 +532,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           usedPct = Math.max(0, Math.min(100, Math.round((actualUsed / tot) * 100)));
           planVal = 'Terpakai ' + usedPct + '%';
         } else if (typeof rem === 'number') {
-          planVal = '剩余 ' + rem;
+          planVal = 'Sisa ' + rem;
         }
         const resetsAt = u.resets_at ?? u.resetsAt;
         return {
@@ -578,11 +578,11 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         || (typeof s.usage_row_value_label === 'string' && s.usage_row_value_label.trim())
         || '';
       const planValue = rawVal
-        || (u.state === 'UNLIMITED' ? '无限额度'
+        || (u.state === 'UNLIMITED' ? 'Kuota tanpa batas'
           : planUsedPercent !== null ? ('Terpakai ' + planUsedPercent + '%')
-          : qStatus === 'DEPLETED' ? '已用尽'
-          : qStatus === 'LOW' ? '额度偏低'
-          : '额度充足');
+          : qStatus === 'DEPLETED' ? 'Kuota habis'
+          : qStatus === 'LOW' ? 'Kuota menipis'
+          : 'Kuota cukup');
       let planSubtext = (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim())
         || (typeof s.status_subtitle === 'string' && s.status_subtitle.trim())
         || (typeof s.usageRowFooter === 'string' && s.usageRowFooter.trim())
@@ -1159,13 +1159,13 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         const total = node.total_credits ?? node.monthly_limit ?? node.quota_limit;
         if (typeof total === 'number' && total > 0) {
           const pct = Math.max(0, Math.min(100, Math.round((remCredits / total) * 100)));
-          setQuota('剩余 ' + remCredits + '/' + total, pct);
+          setQuota('Sisa ' + remCredits + '/' + total, pct);
         } else {
-          setQuota('剩余额度 ' + remCredits, null);
+          setQuota('Sisa kuota ' + remCredits, null);
         }
       }
       if (node.code === 'out_of_credits' || node.error === 'rate_limit_exceeded') {
-        setQuota('额度已用尽', 0);
+        setQuota('Kuota habis', 0);
       }
       const keys = Object.keys(node);
       for (let i = 0; i < keys.length && i < 40; i++) {
@@ -1943,7 +1943,7 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
 
       if (host.endsWith('hark.com')) {
         const mDaily = bodyText.match(/(?:已使用每日上限的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*daily\s*limit\s*used)/i);
-        const mMonthly = bodyText.match(/(?:已使用每月上限的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*monthly\s*limit\s*used)/i);
+        const mMonthly = bodyText.match(/(?:已使用Batas bulanan的\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*of\s*monthly\s*limit\s*used)/i);
         if (mDaily || mMonthly) {
           const dPct = mDaily ? Math.max(0, Math.min(100, Math.round(parseFloat(mDaily[1] || mDaily[2])))) : null;
           const mPct = mMonthly ? Math.max(0, Math.min(100, Math.round(parseFloat(mMonthly[1] || mMonthly[2])))) : null;
@@ -1960,13 +1960,13 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
                 planValue: 'Terpakai ' + dPct + '%',
                 planSubtext: fmtDomReset(mDailyReset),
                 planUsedPercent: dPct,
-                extraLabel: mPct !== null ? '每月上限' : null,
+                extraLabel: mPct !== null ? 'Batas bulanan' : null,
                 extraValue: mPct !== null ? ('Terpakai ' + mPct + '%') : null,
                 extraSubtext: mPct !== null ? fmtDomReset(mMonthlyReset) : null,
                 extraUsedPercent: mPct
               }
             : {
-                planLabel: '每月上限',
+                planLabel: 'Batas bulanan',
                 planValue: 'Terpakai ' + mPct + '%',
                 planSubtext: fmtDomReset(mMonthlyReset),
                 planUsedPercent: mPct,
@@ -2004,10 +2004,10 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
         }
       }
 
-      if (window.__maamQuota && window.__maamQuota.text && window.__maamQuota.text !== '剩余额度 100%') {
+      if (window.__maamQuota && window.__maamQuota.text && window.__maamQuota.text !== 'Sisa kuota 100%') {
         return { text: window.__maamQuota.text, pct: window.__maamQuota.pct, detail: null };
       }
-      return { text: '正在同步额度…', pct: null, detail: null };
+      return { text: 'Menyinkronkan kuota…', pct: null, detail: null };
     };
 
     const avatar = extractAvatar();
@@ -2039,7 +2039,7 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
           window.__maamNextFLen = nfLen;
           const nfEmails = [];
           let nfName = window.__maamNextFName || '';
-          const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
+          const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|Akun belum login|Akun sudah login|通用|设置)$/i;
           const keyedEmailRe = /\\?"(?:email|user_email|userEmail|contact_email|contactEmail|primary_email|primaryEmail|email_address|emailAddress|billing_email|billingEmail|customer_email|customerEmail|login_email|loginEmail|account_email|accountEmail|verified_email|verifiedEmail|display_label|displayLabel|contact_point|contactPoint)\\?"\s*:\s*\\?"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\\?"/g;
           const keyedNameRe = /\\?"(?:display_name|displayName|full_name|fullName|preferred_username)\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/g;
           for (let i = 0; i < nfLen; i++) {
@@ -5362,7 +5362,7 @@ impl SessionManager {
     }
     let payload = AiReplyNotificationPayload {
       kind: "test".to_string(),
-      title: "Diehao · Uji pemberitahuan".to_string(),
+      title: "MusGosip · Uji pemberitahuan".to_string(),
       body: "Pemberitahuan balasan AI aktif".to_string(),
       provider_id: None,
       account_uuid: None,
@@ -5383,11 +5383,11 @@ impl SessionManager {
           perm = notif.request_permission().unwrap_or(PermissionState::Denied);
         }
         if perm != PermissionState::Granted {
-          return Err("Izin pemberitahuan sistem belum diberikan. Izinkan “Diehao” mengirim pemberitahuan di pengaturan sistem.".to_string());
+          return Err("Izin pemberitahuan sistem belum diberikan. Izinkan “MusGosip” mengirim pemberitahuan di pengaturan sistem.".to_string());
         }
         notif
           .builder()
-          .title("Diehao · Uji pemberitahuan")
+          .title("MusGosip · Uji pemberitahuan")
           .body("Pemberitahuan balasan AI aktif")
           .show()
           .map_err(|e| format!("Gagal mengirim pemberitahuan uji: {e}"))
@@ -6394,7 +6394,7 @@ impl SessionManager {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
     let trimmed = raw_alias.trim();
     let (alias, auto_alias) = if trimmed.is_empty() {
-      ("待登录账号".to_string(), true)
+      ("Akun belum login".to_string(), true)
     } else {
       (trimmed.to_string(), false)
     };
@@ -8416,7 +8416,7 @@ impl SessionManager {
         resolved_id,
         None,
         identity.avatar,
-        Some(identity.quota_text.unwrap_or_else(|| "协议已连接".to_string())),
+        Some(identity.quota_text.unwrap_or_else(|| "Jalur langsung terhubung".to_string())),
         identity.quota_percent,
         identity.quota_detail,
       )
@@ -9141,7 +9141,7 @@ impl SessionManager {
       return match tokio::time::timeout(std::time::Duration::from_secs(600), rx).await {
         Ok(Ok(res)) => res,
         Ok(Err(_)) => Err("Penantian callback masuk Cue terputus".to_string()),
-        Err(_) => Err("Menunggu otorisasi browser lebih dari 10 menit; jika nanti mengklik “Buka Diehao” di browser, penulisan tetap selesai otomatis".to_string()),
+        Err(_) => Err("Menunggu otorisasi browser lebih dari 10 menit; jika nanti mengklik “Buka MusGosip” di browser, penulisan tetap selesai otomatis".to_string()),
       };
     }
 
@@ -9181,7 +9181,7 @@ impl SessionManager {
       return match tokio::time::timeout(std::time::Duration::from_secs(600), rx).await {
         Ok(Ok(res)) => res,
         Ok(Err(_)) => Err("Penantian callback masuk Cue terputus".to_string()),
-        Err(_) => Err("Menunggu otorisasi browser lebih dari 10 menit. Setelah masuk, kembali ke “Diehao” atau tempel Token.".to_string()),
+        Err(_) => Err("Menunggu otorisasi browser lebih dari 10 menit. Setelah masuk, kembali ke “MusGosip” atau tempel Token.".to_string()),
       };
     }
 
@@ -9807,7 +9807,7 @@ impl SessionManager {
             resolved_id,
             None,
             identity.avatar,
-            Some(identity.quota_text.unwrap_or_else(|| "协议已连接".to_string())),
+            Some(identity.quota_text.unwrap_or_else(|| "Jalur langsung terhubung".to_string())),
             identity.quota_percent,
             identity.quota_detail,
           )
@@ -10987,7 +10987,7 @@ impl SessionManager {
           let html = Self::format_dot_oauth_callback_html(
             false,
             "Verifikasi otorisasi gagal",
-            "Callback tidak memiliki kode otorisasi atau state tidak cocok. Kembali ke “Diehao” dan mulai masuk lagi.",
+            "Callback tidak memiliki kode otorisasi atau state tidak cocok. Kembali ke “MusGosip” dan mulai masuk lagi.",
           );
           let resp = format!(
             "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -11011,7 +11011,7 @@ impl SessionManager {
             let html = Self::format_dot_oauth_callback_html(
               true,
               "Otorisasi berhasil; tab ini dapat ditutup",
-              "Sinkronisasi kredensial ChatGPT Dot selesai. Kembali ke “Diehao” untuk melanjutkan percakapan.",
+              "Sinkronisasi kredensial ChatGPT Dot selesai. Kembali ke “MusGosip” untuk melanjutkan percakapan.",
             );
             let resp = format!(
               "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -19387,7 +19387,7 @@ impl SessionManager {
                   if !probe.display_name.is_empty() {
                     Some(probe.display_name)
                   } else if consecutive_auth_ticks >= 3 {
-                    Some("已登录账号".to_string())
+                    Some("Akun sudah login".to_string())
                   } else {
                     None
                   }
@@ -19745,7 +19745,7 @@ impl SessionManager {
       .iter_mut()
       .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
 
-    let revert_placeholder = target.auto_alias && target.alias == "已登录账号";
+    let revert_placeholder = target.auto_alias && target.alias == "Akun sudah login";
     let store_changed = revert_placeholder
       || !(target.auth_state == AuthState::LoggedOut
         && target.quota_detail.is_none()
@@ -19761,7 +19761,7 @@ impl SessionManager {
     if store_changed {
       target.auth_state = AuthState::LoggedOut;
       if revert_placeholder {
-        target.alias = "待登录账号".to_string();
+        target.alias = "Akun belum login".to_string();
       }
       target.quota_detail = None;
       target.quota_text = None;
@@ -19975,8 +19975,8 @@ impl SessionManager {
       } else if let Some(raw_soft) = soft_identity_opt {
         let cleaned = raw_soft.trim();
         if !cleaned.is_empty() && cleaned.len() <= 80 {
-          let should_apply_soft = target.alias == "待登录账号"
-            || (cleaned != "已登录账号" && target.alias != cleaned);
+          let should_apply_soft = target.alias == "Akun belum login"
+            || (cleaned != "Akun sudah login" && target.alias != cleaned);
           if should_apply_soft {
             target.alias = cleaned.to_string();
             alias_updated = Some(cleaned.to_string());
@@ -20003,9 +20003,9 @@ impl SessionManager {
     if let Some(qt) = quota_text_opt {
       let cleaned_qt = qt.trim();
       if !cleaned_qt.is_empty() && cleaned_qt.len() <= 60 {
-        let is_placeholder = cleaned_qt == "额度充足" || cleaned_qt == "正在同步额度…";
+        let is_placeholder = cleaned_qt == "Kuota cukup" || cleaned_qt == "Menyinkronkan kuota…";
         let should_overwrite = match (&target.quota_text, is_placeholder) {
-          (Some(existing), true) if existing != "额度充足" && existing != "正在同步额度…" => false,
+          (Some(existing), true) if existing != "Kuota cukup" && existing != "Menyinkronkan kuota…" => false,
           (Some(existing), _) if existing == cleaned_qt && target.quota_percent == quota_pct_opt => false,
           _ => true,
         };
@@ -21525,11 +21525,11 @@ impl SessionManager {
         for (offset, (member_key, alias, auto_ch)) in target_accounts.into_iter().enumerate() {
           let stage_label = if workflow_mode == GroupWorkflowMode::Review && total_targets >= 2 {
             if offset == 0 {
-              Some("方案初稿".to_string())
+              Some("Draf awal".to_string())
             } else if offset + 1 == total_targets && total_targets >= 3 {
-              Some("综合定稿".to_string())
+              Some("Hasil akhir".to_string())
             } else {
-              Some("交叉评审".to_string())
+              Some("Tinjauan silang".to_string())
             }
           } else {
             None
@@ -24513,7 +24513,7 @@ impl SessionManager {
 
         let format_with_body = |body: &str| -> String {
           if is_hark {
-            if stage_label.as_deref() == Some("综合定稿") {
+            if stage_label.as_deref() == Some("Hasil akhir") {
               format!(
                 "请结合以下待完善方案与修改建议，为我整理输出最终可直接落地的完整结论，请直接在回复正文完整输出内容，不要省略：\n{body}"
               )
@@ -24522,7 +24522,7 @@ impl SessionManager {
                 "以下是一份待完善的方案要点，请直接为我指出其中的漏洞、边界风险与遗漏并给出具体修改建议，请直接在回复正文完整输出内容，不要省略：\n{body}"
               )
             }
-          } else if stage_label.as_deref() == Some("综合定稿") {
+          } else if stage_label.as_deref() == Some("Hasil akhir") {
             format!("请结合以下初稿与审阅意见，整合输出最终可直接落地的完整结论：\n{body}")
           } else {
             format!("请检查以下初稿中的漏洞、边界风险与遗漏，并给出具体修正建议：\n{body}")
@@ -24535,7 +24535,7 @@ impl SessionManager {
         } else {
           let filename = format!("review-stage-{pos}.md");
           let attachment_note = if is_hark {
-            if stage_label.as_deref() == Some("综合定稿") {
+            if stage_label.as_deref() == Some("Hasil akhir") {
               format!(
                 "请完整阅读我附带的 `{filename}` 文档（内含前期方案与修改建议），为我整理输出最终可直接落地的完整结论，请直接在回复正文完整输出内容，不要省略。"
               )
@@ -24544,7 +24544,7 @@ impl SessionManager {
                 "请完整阅读我附带的 `{filename}` 文档（内含待完善的方案要点），直接为我指出其中的漏洞、边界风险与遗漏并给出具体修改建议，请直接在回复正文完整输出内容，不要省略。"
               )
             }
-          } else if stage_label.as_deref() == Some("综合定稿") {
+          } else if stage_label.as_deref() == Some("Hasil akhir") {
             format!(
               "请完整阅读附件 `{filename}` 中的初稿与审阅意见，整合输出最终可直接落地的完整结论。"
             )
@@ -25955,7 +25955,7 @@ mod tests {
     let mut acc = make_test_account(
       ProviderId::muse(),
       "00000000-0000-4000-8000-000000000903",
-      "待登录账号",
+      "Akun belum login",
     );
     acc.auto_alias = true;
     acc.auth_state = AuthState::Unknown;
@@ -26013,13 +26013,13 @@ mod tests {
       });
     }
 
-    // 1. Soft fallback updates alias to "已登录账号" while keeping auto_alias = true.
+    // 1. Soft fallback updates alias to "Akun sudah login" while keeping auto_alias = true.
     let (snap1, became_auth1, _, _) = SessionManager::apply_detected_metadata_locked(
       &mut locked,
       &key,
       vid,
       None,
-      Some("已登录账号".to_string()),
+      Some("Akun sudah login".to_string()),
       None,
       None,
       None,
@@ -26027,10 +26027,10 @@ mod tests {
     );
     assert!(became_auth1);
     assert!(snap1.is_some());
-    assert_eq!(locked.store.accounts[0].alias, "已登录账号");
+    assert_eq!(locked.store.accounts[0].alias, "Akun sudah login");
     assert!(locked.store.accounts[0].auto_alias);
 
-    // 2. Display name replaces generic "已登录账号" while still keeping auto_alias = true.
+    // 2. Display name replaces generic "Akun sudah login" while still keeping auto_alias = true.
     let (snap2, _, _, _) = SessionManager::apply_detected_metadata_locked(
       &mut locked,
       &key,
@@ -26062,14 +26062,14 @@ mod tests {
     assert_eq!(locked.store.accounts[0].alias, "alice@gmail.com");
     assert!(!locked.store.accounts[0].auto_alias);
 
-    // 4. Logout on a soft-fallback placeholder reverts "已登录账号" -> "待登录账号".
-    locked.store.accounts[0].alias = "已登录账号".to_string();
+    // 4. Logout on a soft-fallback placeholder reverts "Akun sudah login" -> "Akun belum login".
+    locked.store.accounts[0].alias = "Akun sudah login".to_string();
     locked.store.accounts[0].auto_alias = true;
     let snap_out = SessionManager::apply_logged_out_state_locked(&mut locked, &key, vid)
       .expect("logout should emit snapshot");
     let out_acc = &snap_out.accounts[0];
     assert_eq!(out_acc.auth_state, AuthState::LoggedOut);
-    assert_eq!(out_acc.alias, "待登录账号");
+    assert_eq!(out_acc.alias, "Akun belum login");
     assert!(out_acc.auto_alias);
 
     drop(locked);

@@ -597,19 +597,19 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
 
 const GROUP_SKILL_PRESETS: Array<Omit<GroupSharedSkill, "id" | "enabled">> = [
   {
-    name: "极致简洁中文",
-    description: "约束各成员直接给结论和关键点，禁止寒暄和铺垫。",
-    content: "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。",
+    name: "Bahasa Indonesia ringkas",
+    description: "Minta setiap anggota langsung menyampaikan kesimpulan dan poin utama, tanpa pengantar.",
+    content: "Jawab selalu dalam bahasa Indonesia; langsung sampaikan kesimpulan, alasan utama, dan langkah yang bisa dikerjakan, tanpa basa-basi.",
   },
   {
-    name: "架构与风险评审",
-    description: "从稳定性、边界情况、安全性和性能四个维度输出意见。",
-    content: "分析技术方案时优先检查边界情况、并发竞争、权限安全与资源占用，明确指出取舍与潜在风险。",
+    name: "Tinjauan Arsitektur dan Risiko",
+    description: "Tinjau stabilitas, kasus batas, keamanan, dan performa.",
+    content: "Saat menganalisis solusi teknis, utamakan memeriksa kasus batas, persaingan proses bersamaan, keamanan izin, dan pemakaian sumber daya; sebutkan dengan jelas untung-rugi dan risikonya.",
   },
   {
-    name: "交叉事实核查",
-    description: "要求先指出前序发言或前提中的漏洞，再补充新结论。",
-    content: "若共享上下文或前序成员发言存在矛盾、假设漏洞或遗漏，请先指出修正，再给出补充判断。",
+    name: "Pemeriksaan Fakta Silang",
+    description: "Identifikasi celah pada balasan atau asumsi sebelumnya sebelum menambahkan kesimpulan baru.",
+    content: "Kalau konteks bersama atau ucapan anggota sebelumnya ada yang bertentangan, berasumsi keliru, atau terlewat, tunjukkan dan betulkan dulu, baru tambahkan penilaianmu.",
   },
 ];
 

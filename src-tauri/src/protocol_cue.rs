@@ -454,14 +454,14 @@ fn build_cue_quota(
         let left_i = left.max(0.0).round() as i64;
         let used_pct = if left_i <= 0 { Some(100) } else { None };
         let plan_value = if left_i <= 0 {
-          "已用尽（剩余 0）".to_string()
+          "Habis (sisa 0)".to_string()
         } else {
           format!("Sisa {left_i} kredit")
         };
         let detail = QuotaDetail {
           plan_label: "Kuota gratis".to_string(),
           plan_value: plan_value.clone(),
-          plan_subtext: Some(format!("剩余 {left_i}")),
+          plan_subtext: Some(format!("Sisa {left_i}")),
           plan_used_percent: used_pct,
           extra_label: None,
           extra_value: None,
@@ -533,9 +533,9 @@ fn build_cue_quota(
       });
     let extra_i = extra_pool.round() as i64;
     let plan_value = if rem_i <= 0 {
-      "已用尽（剩余 0）".to_string()
+      "Habis (sisa 0)".to_string()
     } else {
-      format!("{used_pct}%（剩余 {rem_i}）")
+      format!("{used_pct}% (sisa {rem_i})")
     };
     let (extra_label, extra_value, extra_used_percent) = if extra_i > 0 {
       (
@@ -572,14 +572,14 @@ fn build_cue_quota(
     "Kredit tersedia".to_string()
   };
   let (plan_value, used_pct, rem_pct) = if rem_i <= 0 {
-    ("已用尽（剩余 0）".to_string(), Some(100), Some(0))
+    ("Habis (sisa 0)".to_string(), Some(100), Some(0))
   } else {
     (format!("Sisa {rem_i} kredit"), None, None)
   };
   let detail = QuotaDetail {
     plan_label,
     plan_value: plan_value.clone(),
-    plan_subtext: Some(format!("剩余 {rem_i} 积分")),
+    plan_subtext: Some(format!("Sisa {rem_i} poin")),
     plan_used_percent: used_pct,
     extra_label: None,
     extra_value: None,

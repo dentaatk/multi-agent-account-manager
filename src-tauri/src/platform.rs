@@ -1434,18 +1434,18 @@ pub async fn read_macos_cookies_for_url(
   use std::cell::RefCell;
   use std::ptr::NonNull;
 
-  let host = url.host_str().ok_or_else(|| "服务域名无效".to_string())?.to_owned();
+  let host = url.host_str().ok_or_else(|| "Domain layanan tidak valid".to_string())?.to_owned();
   let path = url.path().to_owned();
   let (sender, receiver) = tokio::sync::oneshot::channel();
   app
     .run_on_main_thread(move || {
       let identifier = NSString::from_str(&uuid.to_string());
       let Some(identifier) = NSUUID::initWithUUIDString(NSUUID::alloc(), &identifier) else {
-        let _ = sender.send(Err("账号资料标识无效".to_string()));
+        let _ = sender.send(Err("Pengenal profil akun tidak valid".to_string()));
         return;
       };
       let Some(main_thread) = MainThreadMarker::new() else {
-        let _ = sender.send(Err("读取账号 Cookie 失败".to_string()));
+        let _ = sender.send(Err("Gagal membaca cookie akun".to_string()));
         return;
       };
       let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, main_thread) };
@@ -1492,8 +1492,8 @@ pub async fn read_macos_cookies_for_url(
       });
   unsafe { store.httpCookieStore().getAllCookies(&callback) };
     })
-    .map_err(|_| "读取账号 Cookie 失败".to_string())?;
-  receiver.await.map_err(|_| "读取账号 Cookie 中断".to_string())?
+    .map_err(|_| "Gagal membaca cookie akun".to_string())?;
+  receiver.await.map_err(|_| "Pembacaan cookie akun terputus".to_string())?
 }
 
 #[cfg(target_os = "macos")]
@@ -1523,11 +1523,11 @@ pub async fn write_macos_cookies_to_store(
     .run_on_main_thread(move || {
       let identifier = NSString::from_str(&uuid.to_string());
       let Some(identifier) = NSUUID::initWithUUIDString(NSUUID::alloc(), &identifier) else {
-        let _ = sender.send(Err("账号资料标识无效".to_string()));
+        let _ = sender.send(Err("Pengenal profil akun tidak valid".to_string()));
         return;
       };
       let Some(main_thread) = MainThreadMarker::new() else {
-        let _ = sender.send(Err("写入账号 Cookie 失败".to_string()));
+        let _ = sender.send(Err("Gagal menulis cookie akun".to_string()));
         return;
       };
       let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, main_thread) };
@@ -1587,7 +1587,7 @@ pub async fn write_macos_cookies_to_store(
       }
 
       if ns_cookies.is_empty() {
-        let _ = sender.send(Err("未能构造有效的 macOS Cookie，请检查粘贴格式".to_string()));
+        let _ = sender.send(Err("Cookie macOS yang valid gagal dibuat, periksa format tempelannya".to_string()));
         return;
       }
 
@@ -1615,8 +1615,8 @@ pub async fn write_macos_cookies_to_store(
       });
       unsafe { cookie_store.getAllCookies(&set_all_cb) };
     })
-    .map_err(|_| "写入账号 Cookie 失败".to_string())?;
-  receiver.await.map_err(|_| "写入账号 Cookie 中断".to_string())?
+    .map_err(|_| "Gagal menulis cookie akun".to_string())?;
+  receiver.await.map_err(|_| "Penulisan cookie akun terputus".to_string())?
 }
 
 #[cfg(target_os = "macos")]
@@ -1648,11 +1648,11 @@ pub async fn read_macos_cookie_specs_for_hosts(
     .run_on_main_thread(move || {
       let identifier = NSString::from_str(&uuid.to_string());
       let Some(identifier) = NSUUID::initWithUUIDString(NSUUID::alloc(), &identifier) else {
-        let _ = sender.send(Err("账号资料标识无效".to_string()));
+        let _ = sender.send(Err("Pengenal profil akun tidak valid".to_string()));
         return;
       };
       let Some(main_thread) = MainThreadMarker::new() else {
-        let _ = sender.send(Err("读取账号 Cookie 失败".to_string()));
+        let _ = sender.send(Err("Gagal membaca cookie akun".to_string()));
         return;
       };
       let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, main_thread) };
@@ -1715,8 +1715,8 @@ pub async fn read_macos_cookie_specs_for_hosts(
       });
   unsafe { store.httpCookieStore().getAllCookies(&callback) };
     })
-    .map_err(|_| "读取账号 Cookie 失败".to_string())?;
-  receiver.await.map_err(|_| "读取账号 Cookie 中断".to_string())?
+    .map_err(|_| "Gagal membaca cookie akun".to_string())?;
+  receiver.await.map_err(|_| "Pembacaan cookie akun terputus".to_string())?
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -1727,7 +1727,7 @@ pub async fn write_cookie_clipboard(app: &tauri::AppHandle, header: String) -> R
   use arboard::SetExtWindows;
 
   if header.is_empty() {
-    return Err("该账号暂无可复制的 Cookie，请先登录".to_string());
+    return Err("Akun ini belum punya cookie yang bisa disalin, login dulu".to_string());
   }
   let (sender, receiver) = tokio::sync::oneshot::channel();
   app
@@ -1738,10 +1738,10 @@ pub async fn write_cookie_clipboard(app: &tauri::AppHandle, header: String) -> R
         let text = text.exclude_from_cloud().exclude_from_monitoring();
         text.text(header)
       });
-      let _ = sender.send(result.map_err(|_| "无法写入系统剪贴板，请重试".to_string()));
+      let _ = sender.send(result.map_err(|_| "Gagal menulis ke papan klip sistem, coba lagi".to_string()));
     })
-    .map_err(|_| "无法写入系统剪贴板，请重试".to_string())?;
-  receiver.await.map_err(|_| "写入系统剪贴板中断".to_string())?
+    .map_err(|_| "Gagal menulis ke papan klip sistem, coba lagi".to_string())?;
+  receiver.await.map_err(|_| "Penulisan ke papan klip terputus".to_string())?
 }
 
 const SESSION_COOKIE_FALLBACK_MAX_AGE_SECS: i64 = 7 * 86_400;
@@ -1953,7 +1953,7 @@ pub fn parse_imported_cookies(
 ) -> Result<Vec<ImportedCookieSpec>, String> {
   let trimmed = raw.trim();
   if trimmed.is_empty() {
-    return Err("请先粘贴要导入的 Cookie 内容".to_string());
+    return Err("Tempel dulu isi cookie yang mau diimpor".to_string());
   }
 
   let mut out = Vec::new();
@@ -1961,13 +1961,13 @@ pub fn parse_imported_cookies(
 
   if trimmed.starts_with('[') || trimmed.starts_with('{') {
     let val: serde_json::Value = serde_json::from_str(trimmed)
-      .map_err(|_| "JSON 格式 Cookie 无法解析，请检查是否复制完整".to_string())?;
+      .map_err(|_| "Cookie format JSON tidak bisa dibaca, periksa apakah salinannya lengkap".to_string())?;
     let arr = if let Some(list) = val.as_array() {
       list.as_slice()
     } else if let Some(list) = val.get("cookies").and_then(|v| v.as_array()) {
       list.as_slice()
     } else {
-      return Err("JSON Cookie 必须是数组或包含 cookies 数组的对象".to_string());
+      return Err("Cookie JSON harus berupa array atau objek berisi array cookies".to_string());
     };
     for item in arr {
       let Some(obj) = item.as_object() else {
@@ -2135,7 +2135,7 @@ pub fn parse_imported_cookies(
   }
 
   if out.is_empty() {
-    return Err("未解析到适用于当前服务的有效 Cookie，请检查粘贴格式或域名".to_string());
+    return Err("Tidak ada cookie valid untuk layanan ini, periksa format tempelan atau domainnya".to_string());
   }
   Ok(out)
 }
@@ -2402,7 +2402,7 @@ pub fn imported_cookie_to_tauri(
     }
   }
   let mut cookie =
-    tauri::webview::Cookie::parse(template).map_err(|_| "Cookie 属性无效".to_string())?;
+    tauri::webview::Cookie::parse(template).map_err(|_| "Atribut cookie tidak valid".to_string())?;
   cookie.set_name(spec.name.clone());
   cookie.set_value(spec.value.clone());
   Ok(cookie)
@@ -2442,7 +2442,7 @@ pub async fn delete_desktop_profile(
   app_data_dir: &Path,
   uuid_str: &str,
 ) -> Result<(), String> {
-  let parsed = Uuid::parse_str(uuid_str).map_err(|e| format!("非法 UUID: {e}"))?;
+  let parsed = Uuid::parse_str(uuid_str).map_err(|e| format!("UUID tidak valid: {e}"))?;
 
   #[cfg(target_os = "macos")]
   {
@@ -2460,14 +2460,14 @@ pub async fn delete_desktop_profile(
         let ns_str = NSString::from_str(&uuid_formatted);
         let Some(ns_uuid) = NSUUID::initWithUUIDString(NSUUID::alloc(), &ns_str) else {
           if let Some(sender) = tx_cell.lock().unwrap().take() {
-            let _ = sender.send(Err("构造 NSUUID 失败".to_string()));
+            let _ = sender.send(Err("Gagal membuat NSUUID".to_string()));
           }
           return;
         };
 
         let Some(mtm) = objc2::MainThreadMarker::new() else {
           if let Some(sender) = tx_cell.lock().unwrap().take() {
-            let _ = sender.send(Err("当前不在 macOS 主线程".to_string()));
+            let _ = sender.send(Err("Saat ini tidak di utas utama macOS".to_string()));
           }
           return;
         };
@@ -2483,7 +2483,7 @@ pub async fn delete_desktop_profile(
             {
               Ok(())
             } else {
-              Err(format!("移除 WKWebsiteDataStore 失败: {msg}"))
+              Err(format!("Gagal menghapus WKWebsiteDataStore: {msg}"))
             }
           };
           if let Some(sender) = tx_inner.lock().unwrap().take() {
@@ -2495,11 +2495,11 @@ pub async fn delete_desktop_profile(
           WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(&ns_uuid, &block, mtm);
         }
       })
-      .map_err(|e| format!("调度主线程清理 WKWebsiteDataStore 失败: {e}"))?;
+      .map_err(|e| format!("Gagal menjadwalkan pembersihan WKWebsiteDataStore: {e}"))?;
 
     rx
       .await
-      .map_err(|_| "等待 WKWebsiteDataStore 清理完成中断".to_string())?
+      .map_err(|_| "Menunggu pembersihan WKWebsiteDataStore terputus".to_string())?
   }
 
   #[cfg(not(target_os = "macos"))]
@@ -2508,7 +2508,7 @@ pub async fn delete_desktop_profile(
     let profile_dir = app_data_dir.join("profiles").join(uuid_str);
     if profile_dir.exists() {
       std::fs::remove_dir_all(&profile_dir)
-        .map_err(|e| format!("清理资料目录被占用或失败: {e}"))?;
+        .map_err(|e| format!("Folder profil sedang dipakai atau gagal dibersihkan: {e}"))?;
     }
     Ok(())
   }
@@ -2997,9 +2997,9 @@ where
               return;
             }
             #[cfg(target_os = "android")]
-            let body_html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>叠号</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:64px 20px;color:#111\"><h3>Otorisasi Hark selesai</h3><p style=\"color:#666;margin-bottom:20px\">Kembali otomatis ke “Diehao”…</p><a href=\"hark-desktop://oauth-done\" style=\"display:inline-block;padding:10px 22px;background:#07c160;color:#fff;border-radius:8px;text-decoration:none;font-weight:600\">Klik untuk kembali ke “Diehao”</a><script>try{window.location.replace('hark-desktop://oauth-done');}catch(e){}setTimeout(function(){window.close()},500);</script></body></html>";
+            let body_html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>MusGosip</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:64px 20px;color:#111\"><h3>Otorisasi Hark selesai</h3><p style=\"color:#666;margin-bottom:20px\">Kembali otomatis ke “MusGosip”…</p><a href=\"hark-desktop://oauth-done\" style=\"display:inline-block;padding:10px 22px;background:#07c160;color:#fff;border-radius:8px;text-decoration:none;font-weight:600\">Klik untuk kembali ke “MusGosip”</a><script>try{window.location.replace('hark-desktop://oauth-done');}catch(e){}setTimeout(function(){window.close()},500);</script></body></html>";
             #[cfg(not(target_os = "android"))]
-            let body_html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>叠号</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:64px 20px;color:#111\"><h3>Otorisasi Hark selesai</h3><p style=\"color:#666\">Kembali ke “Diehao”. Anda dapat menutup halaman ini.</p><script>setTimeout(function(){window.close()},500)</script></body></html>";
+            let body_html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>MusGosip</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:64px 20px;color:#111\"><h3>Otorisasi Hark selesai</h3><p style=\"color:#666\">Kembali ke “MusGosip”. Anda dapat menutup halaman ini.</p><script>setTimeout(function(){window.close()},500)</script></body></html>";
             let resp = format!(
               "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
               body_html.len(),

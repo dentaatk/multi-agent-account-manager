@@ -269,7 +269,7 @@ pub fn parse_quota_summary(
   let quota_text = if exhausted {
     Some("Mencapai batas".to_string())
   } else if let Some(ref rem) = remaining_raw {
-    Some(format!("剩余 {rem}"))
+    Some(format!("Sisa {rem}"))
   } else {
     computed_pct.map(|p| format!("Terpakai {p}%"))
   };
@@ -278,7 +278,7 @@ pub fn parse_quota_summary(
     (Some(u), Some(t)) => format!("Terpakai {u} / {t}"),
     _ => remaining_raw
       .as_ref()
-      .map(|r| format!("剩余 {r}"))
+      .map(|r| format!("Sisa {r}"))
       .unwrap_or_else(|| "Normal".to_string()),
   };
 
@@ -1863,13 +1863,13 @@ mod tests {
       }
     });
     let (qt, qp, detail) = parse_quota_summary(&sample);
-    assert_eq!(qt.as_deref(), Some("剩余 12,000"));
+    assert_eq!(qt.as_deref(), Some("Sisa 12,000"));
     assert_eq!(qp, Some(15));
     let d = detail.unwrap();
     assert_eq!(d.plan_label, "免费体验");
     assert_eq!(d.plan_value, "Terpakai 1,800 / 7,200");
     assert_eq!(d.plan_used_percent, Some(25));
-    assert_eq!(d.extra_label.as_deref(), Some("Kuota 赠送"));
+    assert_eq!(d.extra_label.as_deref(), Some("Kuota bonus"));
     assert_eq!(d.extra_value.as_deref(), Some("Terpakai 0 / 4,800"));
     assert!(d.plan_subtext.as_deref().unwrap_or("").starts_with("Berlaku hingga "));
   }
