@@ -9006,7 +9006,7 @@ body,
   color: var(--wx-text);
 }
 
-/* ===== 移动端微信风格 (.wx-mobile) ===== */
+/* ===== Gaya WeChat seluler (.wx-mobile) ===== */
 .wx-mobile {
   --wx-mob-bg: #ededed;
   --wx-mob-bar: #ededed;
@@ -9204,7 +9204,7 @@ body,
   color: var(--wx-mob-muted);
 }
 
-/* 微信底部导航栏 */
+/* Bilah navigasi bawah WeChat */
 .wx-mobile .mobile-bottom-nav {
   background: var(--wx-mob-composer-bg);
   border-top: 1px solid var(--wx-mob-divider);
@@ -9223,7 +9223,7 @@ body,
   font-weight: 600;
 }
 
-/* 微信联系人页 & 我的页分组块 */
+/* Blok grup halaman Kontak & Saya WeChat */
 .wx-mobile .qq-group-list {
   padding: 0 0 18px;
   gap: 8px;
@@ -9320,7 +9320,7 @@ body,
   background: var(--wx-mob-hover);
 }
 
-/* 微信移动端聊天页（单聊 & 群聊） */
+/* Halaman obrolan seluler WeChat (obrolan pribadi & grup) */
 .wx-mobile .wx-mob-chat-header,
 .wx-mobile .wx-mob-group-header {
   background: var(--wx-mob-bar);

@@ -569,9 +569,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     capturedTypedIdentity = ""
     staleResetDone = false
     hasConfirmedAuth = false
-    backButton.setTitle(AccountSessionLanguage.text("← 返回", "← Back"), for: .normal)
-    reloadButton.setTitle(AccountSessionLanguage.text("刷新", "Refresh"), for: .normal)
-    popupCloseButton.setTitle(AccountSessionLanguage.text("关闭弹窗", "Close"), for: .normal)
+    backButton.setTitle(AccountSessionLanguage.text("← Kembali", "← Back"), for: .normal)
+    reloadButton.setTitle(AccountSessionLanguage.text("Muat ulang", "Refresh"), for: .normal)
+    popupCloseButton.setTitle(AccountSessionLanguage.text("Tutup jendela", "Close"), for: .normal)
     titleLabel.text = "\(spec.providerName) · \(spec.alias)"
 
     closePopupWebView()
@@ -580,7 +580,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     mainWebView = nil
 
     guard let uuid = UUID(uuidString: spec.uuid) else {
-      AccountSessionCoordinator.shared.emitSessionFailed(spec: spec, reason: "iOS 多资料隔离初始化失败")
+      AccountSessionCoordinator.shared.emitSessionFailed(spec: spec, reason: "Inisialisasi isolasi multi-profil iOS gagal")
       dismiss(animated: true)
       return
     }
@@ -758,7 +758,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         }
         AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
           spec: currentSpec,
-          reason: "iOS 内置窗口暂不支持 Google OAuth，请使用 Chrome 登录后导入 Cookie",
+          reason: "Jendela bawaan iOS belum mendukung Google OAuth, silakan login melalui Chrome lalu impor Cookie",
           url: url.absoluteString
         )
         decisionHandler(.cancel)
@@ -801,7 +801,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           }
           AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
             spec: self.currentSpec,
-            reason: "Google 安全策略禁止内置页授权，请改用邮箱/验证码登录，或在电脑端登录后同步登录态",
+            reason: "Kebijakan keamanan Google melarang otorisasi di halaman bawaan. Silakan login dengan email/kode verifikasi, atau login di komputer lalu sinkronkan status login",
             url: nil
           )
         }
@@ -830,7 +830,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if !committedSent {
       AccountSessionCoordinator.shared.emitSessionFailed(
         spec: currentSpec,
-        reason: "页面加载失败: \(nsErr.localizedDescription)"
+        reason: "Gagal memuat halaman: \(nsErr.localizedDescription)"
       )
     }
   }
@@ -847,7 +847,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
        currentSpec.providerId != "muse" {
       AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
         spec: currentSpec,
-        reason: "iOS 内置窗口暂不支持 Google OAuth，请使用 Chrome 登录后导入 Cookie",
+        reason: "Jendela bawaan iOS belum mendukung Google OAuth, silakan login melalui Chrome lalu impor Cookie",
         url: target.absoluteString
       )
       return nil
@@ -875,7 +875,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     ])
     popupWebView = popup
     popupDomainLabel.text = navigationAction.request.url?.host.map { "🔒 \($0)" }
-      ?? AccountSessionLanguage.text("登录窗口", "Sign-in window")
+      ?? AccountSessionLanguage.text("Jendela login", "Sign-in window")
     popupContainer.isHidden = false
     return popup
   }
@@ -1049,9 +1049,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       const hhmm = pad(d.getHours()) + ':' + pad(d.getMinutes());
       const now = new Date();
       const diffDays = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000);
-      if (diffDays === 0) return '今天 ' + hhmm + ' 重置';
-      if (diffDays === 1) return '明天 ' + hhmm + ' 重置';
-      return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm + ' 重置';
+      if (diffDays === 0) return 'Reset hari ini pukul ' + hhmm;
+      if (diffDays === 1) return 'Reset besok pukul ' + hhmm;
+      return 'Reset ' + d.getDate() + '/' + (d.getMonth() + 1) + ' pukul ' + hhmm;
     };
     const mapHarkSub = (node) => {
       if (!(location.hostname || '').toLowerCase().endsWith('hark.com')) return null;
@@ -1069,19 +1069,19 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           const monthlyPct = hasMonthly ? Math.max(0, Math.min(100, Math.round((meters.poolUsed / meters.poolLimit) * 100))) : null;
           if (hasDaily) {
             return {
-              planLabel: shortPlan ? (shortPlan + ' · 每日') : '每日上限',
-              planValue: '已使用 ' + dailyPct + '%',
+              planLabel: shortPlan ? (shortPlan + ' · Harian') : 'Batas harian',
+              planValue: 'Terpakai ' + dailyPct + '%',
               planSubtext: formatHarkReset(meters.dailyResetsAt),
               planUsedPercent: dailyPct,
-              extraLabel: hasMonthly ? '每月上限' : null,
-              extraValue: hasMonthly ? ('已使用 ' + monthlyPct + '%') : null,
+              extraLabel: hasMonthly ? 'Batas bulanan' : null,
+              extraValue: hasMonthly ? ('Terpakai ' + monthlyPct + '%') : null,
               extraSubtext: hasMonthly ? formatHarkReset(meters.poolResetsAt) : null,
               extraUsedPercent: monthlyPct
             };
           }
           return {
-            planLabel: shortPlan ? (shortPlan + ' · 每月') : '每月上限',
-            planValue: '已使用 ' + monthlyPct + '%',
+            planLabel: shortPlan ? (shortPlan + ' · Bulanan') : 'Batas bulanan',
+            planValue: 'Terpakai ' + monthlyPct + '%',
             planSubtext: formatHarkReset(meters.poolResetsAt),
             planUsedPercent: monthlyPct,
             extraLabel: null, extraValue: null, extraSubtext: null, extraUsedPercent: null
@@ -1100,7 +1100,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       if (!('state' in u) && !('percentUsed' in u) && !('percent_used' in u) && !('quotaStatus' in u) && !('quota_status' in u)) return null;
       const subType = s.subscriptionType || s.subscription_type || '';
       const tierName = (s.tier && typeof s.tier.name === 'string' && s.tier.name.trim()) || '';
-      const planLabel = (typeof s.usageRowLabel === 'string' && s.usageRowLabel.trim()) || (typeof s.usage_row_label === 'string' && s.usage_row_label.trim()) || tierName || (subType === 'PAID' ? '订阅版' : subType === 'FREE' ? '免费版' : '基础额度');
+      const planLabel = (typeof s.usageRowLabel === 'string' && s.usageRowLabel.trim()) || (typeof s.usage_row_label === 'string' && s.usage_row_label.trim()) || tierName || (subType === 'PAID' ? 'Versi berlangganan' : subType === 'FREE' ? 'Versi gratis' : 'Kuota dasar');
       const rawPct = typeof u.percentUsed === 'number' ? u.percentUsed : u.percent_used;
       const qStatus = u.quotaStatus || u.quota_status || '';
       let planUsedPercent = null;
@@ -1110,19 +1110,19 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         planUsedPercent = 100;
       }
       const rawVal = (typeof s.usageRowValueLabel === 'string' && s.usageRowValueLabel.trim()) || (typeof s.usage_row_value_label === 'string' && s.usage_row_value_label.trim()) || '';
-      const planValue = rawVal || (u.state === 'UNLIMITED' ? '无限额度' : planUsedPercent !== null ? ('已使用 ' + planUsedPercent + '%') : qStatus === 'DEPLETED' ? '已用尽' : '额度充足');
+      const planValue = rawVal || (u.state === 'UNLIMITED' ? 'Kuota tanpa batas' : planUsedPercent !== null ? ('Terpakai ' + planUsedPercent + '%') : qStatus === 'DEPLETED' ? 'Habis' : 'Kuota mencukupi');
       let planSubtext = (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim()) || (typeof s.status_subtitle === 'string' && s.status_subtitle.trim()) || null;
       const topupVal = (typeof s.topupRowValueLabel === 'string' && s.topupRowValueLabel.trim()) || (typeof s.topup_row_value_label === 'string' && s.topup_row_value_label.trim()) || '';
       const topupBal = typeof s.topupBalance === 'number' ? s.topupBalance : s.topup_balance;
       const topupTot = typeof s.topupTotal === 'number' ? s.topupTotal : s.topup_total;
       let extraLabel = null, extraValue = null, extraSubtext = null, extraUsedPercent = null;
       if (topupVal || (typeof topupTot === 'number' && topupTot > 0)) {
-        extraLabel = (typeof s.topupRowLabel === 'string' && s.topupRowLabel.trim()) || '额外的使用额度';
+        extraLabel = (typeof s.topupRowLabel === 'string' && s.topupRowLabel.trim()) || 'Kuota penggunaan tambahan';
         if (typeof topupTot === 'number' && topupTot > 0 && typeof topupBal === 'number') {
           extraUsedPercent = Math.max(0, Math.min(100, Math.round(((topupTot - topupBal) / topupTot) * 100)));
         }
-        extraValue = topupVal || (extraUsedPercent !== null ? ('已使用 ' + extraUsedPercent + '%') : null);
-        extraSubtext = '从不过期';
+        extraValue = topupVal || (extraUsedPercent !== null ? ('Terpakai ' + extraUsedPercent + '%') : null);
+        extraSubtext = 'Tidak pernah kedaluwarsa';
       }
       return { planLabel, planValue, planSubtext, planUsedPercent, extraLabel, extraValue, extraSubtext, extraUsedPercent };
     };

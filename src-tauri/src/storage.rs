@@ -573,25 +573,25 @@ pub fn default_prompt_templates() -> Vec<PromptTemplate> {
     PromptTemplate {
       id: "builtin-sum".to_string(),
       shortcut: "sum".to_string(),
-      title: "总结核心要点".to_string(),
+      title: "Ringkasan poin utama".to_string(),
       content: "请用条理清晰的分点方式总结以上内容的核心结论、关键数据与待办事项：\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-tr".to_string(),
       shortcut: "tr".to_string(),
-      title: "中英专业翻译".to_string(),
+      title: "Terjemahan profesional Mandarin–Inggris".to_string(),
       content: "请将以下内容自然准确地翻译为简体中文（如原文已是中文则译为地道英文），保留专业术语：\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-code".to_string(),
       shortcut: "code".to_string(),
-      title: "代码审查与优化".to_string(),
+      title: "Tinjauan dan optimasi kode".to_string(),
       content: "请审查以下代码或报错信息，指出潜在 bug、性能隐患并给出直接可运行的修改方案：\n".to_string(),
     },
     PromptTemplate {
       id: "builtin-polish".to_string(),
       shortcut: "polish".to_string(),
-      title: "润色与精简表达".to_string(),
+      title: "Penyuntingan dan peringkasan teks".to_string(),
       content: "请在不改变原意的前提下润色以下文案，使表达更简洁、专业且重点突出：\n".to_string(),
     },
   ]
@@ -735,7 +735,7 @@ fn parse_key_or_legacy_muse(val: &Value) -> Option<AccountKey> {
 fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> {
   let obj = root
     .as_object()
-    .ok_or_else(|| "accounts.json 根节点不是对象".to_string())?;
+    .ok_or_else(|| "Node akar accounts.json bukan objek".to_string())?;
 
   let file_version = obj
     .get("version")
@@ -839,27 +839,27 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     for item in arr {
       let item_obj = item
         .as_object()
-        .ok_or_else(|| "账号条目格式错误".to_string())?;
+        .ok_or_else(|| "Format entri akun salah".to_string())?;
       let raw_uuid = item_obj
         .get("uuid")
         .or_else(|| item_obj.get("id"))
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "账号缺少 UUID".to_string())?;
-      let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "账号 UUID 非法".to_string())?;
+        .ok_or_else(|| "Akun tidak memiliki UUID".to_string())?;
+      let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
       let provider_id = match item_obj.get("providerId").or_else(|| item_obj.get("provider_id")) {
         Some(v) => {
-          let s = v.as_str().ok_or_else(|| "providerId 非法".to_string())?;
+          let s = v.as_str().ok_or_else(|| "providerId tidak valid".to_string())?;
           match ProviderId::parse(s) {
             Some(pid) => pid,
             None if s.trim().to_ascii_lowercase().starts_with("custom-") => {
               dirty = true;
               continue;
             }
-            None => return Err(format!("未知服务标识: {s}")),
+            None => return Err(format!("Pengenal layanan tidak dikenal: {s}")),
           }
         }
         None if is_legacy => ProviderId::muse(),
-        None => return Err("新版配置账号缺少 providerId".to_string()),
+        None => return Err("Akun pada konfigurasi versi baru tidak memiliki providerId".to_string()),
       };
       if !provider_id.is_builtin() && !valid_custom_ids.contains(provider_id.as_str()) {
         dirty = true;
@@ -871,7 +871,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("账号 {}", &uuid[..8]));
+        .unwrap_or_else(|| format!("Akun {}", &uuid[..8]));
       let created_at_ms = item_obj
         .get("createdAtMs")
         .or_else(|| item_obj.get("created_at_ms"))
@@ -1466,7 +1466,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming => {
               dirty = true;
               if content.trim().is_empty() {
-                error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+                error.get_or_insert_with(|| "Pembuatan belum selesai saat aplikasi terakhir ditutup".to_string());
                 GroupReplyStatus::Error
               } else {
                 GroupReplyStatus::Done
@@ -1508,7 +1508,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| serde_json::from_value::<DirectApprovalRequest>(v.clone()).ok());
           let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none() {
             dirty = true;
-            error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+            error.get_or_insert_with(|| "Status permintaan otorisasi terakhir tidak lengkap".to_string());
             GroupReplyStatus::Error
           } else {
             status
@@ -1766,14 +1766,14 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       ) {
         dirty = true;
         if msg.content.trim().is_empty() {
-          msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+          msg.error.get_or_insert_with(|| "Pembuatan belum selesai saat aplikasi terakhir ditutup".to_string());
           msg.status = GroupReplyStatus::Error;
         } else {
           msg.status = GroupReplyStatus::Done;
         }
       } else if msg.status == GroupReplyStatus::WaitingApproval && msg.pending_approval.is_none() {
         dirty = true;
-        msg.error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+        msg.error.get_or_insert_with(|| "Status permintaan otorisasi terakhir tidak lengkap".to_string());
         msg.status = GroupReplyStatus::Error;
       }
     }
@@ -1790,7 +1790,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         ) {
           dirty = true;
           if msg.content.trim().is_empty() {
-            msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+            msg.error.get_or_insert_with(|| "Pembuatan belum selesai saat aplikasi terakhir ditutup".to_string());
             msg.status = GroupReplyStatus::Error;
           } else {
             msg.status = GroupReplyStatus::Done;
@@ -1836,9 +1836,9 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
 
 pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), String> {
   if let Some(parent) = path.parent() {
-    fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    fs::create_dir_all(parent).map_err(|e| format!("Gagal membuat folder konfigurasi: {e}"))?;
   }
-  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化配置失败: {e}"))?;
+  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("Gagal menyerialisasi konfigurasi: {e}"))?;
   let tmp_name = format!(
     ".accounts.json.tmp.{}",
     Uuid::new_v4().simple()
@@ -1846,18 +1846,18 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
   let tmp_path = path.with_file_name(tmp_name);
 
   {
-    let mut file = File::create(&tmp_path).map_err(|e| format!("创建临时配置文件失败: {e}"))?;
+    let mut file = File::create(&tmp_path).map_err(|e| format!("Gagal membuat file konfigurasi sementara: {e}"))?;
     file
       .write_all(&bytes)
-      .map_err(|e| format!("写入临时配置文件失败: {e}"))?;
+      .map_err(|e| format!("Gagal menulis file konfigurasi sementara: {e}"))?;
     file
       .sync_all()
-      .map_err(|e| format!("同步临时配置文件失败: {e}"))?;
+      .map_err(|e| format!("Gagal menyinkronkan file konfigurasi sementara: {e}"))?;
   }
 
   fs::rename(&tmp_path, path).map_err(|e| {
     let _ = fs::remove_file(&tmp_path);
-    format!("原子替换 accounts.json 失败: {e}")
+    format!("Gagal mengganti accounts.json secara atomik: {e}")
   })
 }
 
@@ -1876,7 +1876,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some(format!("读取 accounts.json 失败，已回退管理页: {err}")),
+        startup_notice: Some(format!("Gagal membaca accounts.json; kembali ke halaman pengelolaan: {err}")),
       };
     }
   };
@@ -1887,7 +1887,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some("本地 accounts.json 配置损坏，已回退管理页".to_string()),
+        startup_notice: Some("Konfigurasi accounts.json lokal rusak; kembali ke halaman pengelolaan".to_string()),
       };
     }
   };
@@ -1898,7 +1898,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some(format!("解析 accounts.json 失败（{reason}），已回退管理页")),
+        startup_notice: Some(format!("Gagal mengurai accounts.json ({reason}); kembali ke halaman pengelolaan")),
       };
     }
   };
@@ -1909,7 +1909,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
     return LoadedAccountsStore {
       store,
       conflicts,
-      startup_notice: Some("检测到账号 UUID 归属冲突，已停留在管理页等待处理".to_string()),
+      startup_notice: Some("Terdeteksi konflik kepemilikan UUID akun; tetap di halaman pengelolaan menunggu penanganan".to_string()),
     };
   }
 
@@ -1918,7 +1918,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
       return LoadedAccountsStore {
         store,
         conflicts: Vec::new(),
-        startup_notice: Some(format!("旧版 Muse 配置原子迁移写盘失败: {err}")),
+        startup_notice: Some(format!("Gagal menulis migrasi atomik konfigurasi Muse versi lama: {err}")),
       };
     }
   }

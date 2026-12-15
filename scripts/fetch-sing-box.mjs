@@ -48,19 +48,19 @@ function parseTargetsArg(argv) {
 async function fetchBinaryForTarget(target, binDir) {
   const spec = TARGET_ASSETS[target];
   if (!spec) {
-    throw new Error(`Unsupported sing-box target triple: ${target}`);
+    throw new Error(`Target triple sing-box tidak didukung: ${target}`);
   }
   const destPath = join(binDir, spec.outName);
   if (existsSync(destPath) && statSync(destPath).size > 1024 * 1024) {
-    console.log(`[sing-box] already present: ${destPath}`);
+    console.log(`[sing-box] sudah tersedia: ${destPath}`);
     return;
   }
 
   const url = `https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/${spec.archive}`;
-  console.log(`[sing-box] downloading ${url}`);
+  console.log(`[sing-box] mengunduh ${url}`);
   const resp = await fetch(url, { redirect: "follow" });
   if (!resp.ok) {
-    throw new Error(`Failed to download ${url}: HTTP ${resp.status}`);
+    throw new Error(`Gagal mengunduh ${url}: HTTP ${resp.status}`);
   }
   const bytes = Buffer.from(await resp.arrayBuffer());
   const tmpDir = join(binDir, `.tmp-${target}`);
@@ -96,13 +96,13 @@ async function fetchBinaryForTarget(target, binDir) {
     const innerFolder = spec.archive.replace(/(\.tar\.gz|\.zip)$/, "");
     const extracted = join(tmpDir, innerFolder, spec.binName);
     if (!existsSync(extracted)) {
-      throw new Error(`Expected binary not found in archive: ${extracted}`);
+      throw new Error(`Biner yang diharapkan tidak ditemukan di arsip: ${extracted}`);
     }
     copyFileSync(extracted, destPath);
     if (!spec.isZip) {
       chmodSync(destPath, 0o755);
     }
-    console.log(`[sing-box] ready: ${destPath}`);
+    console.log(`[sing-box] siap: ${destPath}`);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -111,7 +111,7 @@ async function fetchBinaryForTarget(target, binDir) {
 async function main() {
   const targets = parseTargetsArg(process.argv.slice(2));
   if (targets.length === 0) {
-    console.log("[sing-box] no targets to fetch on this platform");
+    console.log("[sing-box] tidak ada target yang perlu diambil di platform ini");
     return;
   }
   const binDir = resolve(process.cwd(), "src-tauri", "binaries");
@@ -128,7 +128,7 @@ async function main() {
         stdio: "inherit",
       });
       chmodSync(universalBin, 0o755);
-      console.log(`[sing-box] ready: ${universalBin}`);
+      console.log(`[sing-box] siap: ${universalBin}`);
     }
   }
 }

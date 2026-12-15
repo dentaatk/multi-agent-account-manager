@@ -1,20 +1,20 @@
-# 叠号 (Multi-Agent Account Manager)
+# Diehao (Pengelola Akun Multi-Agen)
 
-[![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-0064e0?style=flat-square)](https://linux.do/)
+[![Komunitas LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-0064e0?style=flat-square)](https://linux.do/)
 
 > **Catatan Terjemahan & Kredit**  
 > Repositori ini merupakan terjemahan Bahasa Indonesia dari proyek asli **[ldjx7/multi-agent-account-manager](https://github.com/ldjx7/multi-agent-account-manager/)** karena repositori aslinya belum menyediakan dukungan Bahasa Indonesia. Kredit penuh atas pengembangan aplikasi ini diberikan kepada penulis asli ([ldjx7](https://github.com/ldjx7)).
 
-## Gabung Komunitas AI "叠号"
+## Gabung Komunitas AI "Diehao"
 
 <p>
-  <img src="public/community-qr.jpg" alt="Kode QR Grup QQ 叠号" width="220" />
-  <img src="public/community-wechat-qr.jpg" alt="Kode QR Grup WeChat 叠号" width="220" />
+  <img src="public/community-qr.jpg" alt="Kode QR Grup QQ Diehao" width="220" />
+  <img src="public/community-wechat-qr.jpg" alt="Kode QR Grup WeChat Diehao" width="220" />
 </p>
 
 > Laporan masalah · Permintaan adaptasi platform AI baru · Diskusi cara pakai multi-akun｜Grup QQ **`1134249277`** · Pindai QR WeChat untuk bergabung · [Grup Telegram](https://t.me/+MvesIGdQFGxiODk9)
 
-Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / Windows / Android / iOS) yang dibangun dengan Tauri 2. Nama aplikasi setelah dipasang adalah **叠号**.
+Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / Windows / Android / iOS) yang dibangun dengan Tauri 2. Nama aplikasi setelah dipasang adalah **Diehao**.
 
 ## Layanan yang Didukung & Fitur Utama
 
@@ -27,7 +27,7 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
 
 - **Isolasi Multi-Akun Tingkat Asli**: macOS dan iOS (iOS 17+) menggunakan UUID `WKWebsiteDataStore` terpisah, Windows menggunakan `UserDataFolder` WebView2 terpisah, dan Android menggunakan `MULTI_PROFILE` WebView terpisah.
 - **Obrolan Pribadi Ringan Asli & Kanal Koneksi Langsung Protokol (Semua Platform)**:
-  - **Muse**: Koneksi langsung percakapan & pengiriman multimedia melalui gateway GraphQL dan WebSocket terenkripsi `Noise_XX_25519_AESGCM_SHA256` + protokol Protobuf, dengan fallback otomatis ke WebView jika terbatas atau terjadi kesalahan.
+  - **Muse**: Koneksi langsung percakapan & pengiriman multimedia melalui gateway GraphQL dan WebSocket terenkripsi `Noise_XX_25519_AESGCM_SHA256` + protokol Protobuf, dengan peralihan otomatis ke WebView jika terbatas atau terjadi kesalahan.
   - **Hark**: Kirim/terima asli & pengambilan lampiran melalui `/api/conversations/main`, `/api/sync/poll`, dan `/api/messages/send`; mendukung pembukaan browser bawaan sistem untuk otorisasi otomatis Hark PKCE + Loopback OAuth dan menulis Cookie subdomain (`.hark.com`) secara langsung tanpa perlu salin-tempel manual.
   - **Cue (`cue.im`)**: Obrolan pribadi, obrolan grup, dan sinkronisasi kuota poin asli melalui RPC `UserService` / `SessionService` dan kanal streaming Socket.IO, mendukung Google OAuth melalui browser bawaan sistem / `ASWebAuthenticationSession` serta akses cepat Token / Cookie.
   - **Kartu Obrolan Ringan (Peralihan Satu Klik Hark / Muse)**: Aktifkan obrolan ringan asli dari ikon ⚡ di baris akun atau di "Pengaturan Akun" (percakapan langsung, persetujuan otomatis & kartu otorisasi interaktif, tautan eksternal Markdown, ekspor percakapan & pencarian teks penuh) untuk menghemat memori WebView di sisi kanan/latar belakang; beralih kembali ke tampilan web kapan saja untuk operasi web yang kompleks.
@@ -72,7 +72,7 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
 1. **Perbedaan Dua Cara Impor Cookie (Muse · Meta)**:
    - **Hanya mengimpor Cookie `muse.ai`** (misalnya menyalin header permintaan `Cookie:` atau hanya mengekspor domain tunggal `muse.ai`): Anda dapat **login dan menggunakan obrolan Muse, Space, dan sinkronisasi kuota secara normal**; namun karena halaman `muse.ai` sendiri tidak mengembalikan email dan tidak memiliki kredensial `.meta.com`, **email tidak dapat dikenali secara otomatis** (mengklik "Akun Meta" di pengaturan Muse juga akan berstatus belum login). Akun akan ditampilkan sebagai "Akun Sudah Login", dan Anda dapat mengisi nama catatan saat menambahkan atau mengklik **"Ubah nama manual"** di bawah kartu akun.
    - **Mengimpor Cookie `muse.ai` + `meta.com` sekaligus (Disarankan)**: Selain dapat menggunakan Muse secara normal, aplikasi juga akan **mengenali dan memperbarui email asli secara otomatis dari Meta Accounts Center (`accountscenter.meta.com`)**, dan status "Akun Meta" akan tetap login.
-2. **Cara Ekspor Cookie Multi-Domain**: Disarankan menggunakan ekstensi Chrome **Get cookies.txt LOCALLY**, klik **Export All Cookies** (atau klik **Copy** di pojok kanan atas pada halaman `muse.ai` dan `accountscenter.meta.com` lalu gabungkan atas-bawah) untuk mendapatkan Netscape `cookies.txt` atau array JSON, lalu tempel langsung; aplikasi akan menyaring secara otomatis dan hanya mengimpor Cookie dari domain yang diizinkan oleh layanan terkait (`.muse.ai`, `.meta.com`, dll.), sehingga tidak perlu khawatir tercampur situs lain.
+2. **Cara Ekspor Cookie Multi-Domain**: Disarankan menggunakan ekstensi Chrome **Get cookies.txt LOCALLY**, klik **Ekspor Semua Cookie (Export All Cookies)** (atau klik **Salin (Copy)** di pojok kanan atas pada halaman `muse.ai` dan `accountscenter.meta.com` lalu gabungkan atas-bawah) untuk mendapatkan Netscape `cookies.txt` atau array JSON, lalu tempel langsung; aplikasi akan menyaring secara otomatis dan hanya mengimpor Cookie dari domain yang diizinkan oleh layanan terkait (`.muse.ai`, `.meta.com`, dll.), sehingga tidak perlu khawatir tercampur situs lain.
 3. **Akses Impor**: Klik **"+ Tambah"** di pojok kanan atas bilah layanan, tempel pada bagian **"Impor Cookie (Opsional)"** lalu klik **"Buat dan Buka"** untuk langsung masuk dalam keadaan login; Anda juga dapat menempelkannya di **"Pengaturan Akun (ikon edit)"** pada akun yang sudah ada dan mengklik **"Impor Cookie"** untuk menimpa/memperbarui.
 
 ### 3. Sinkronisasi Terenkripsi Lintas Perangkat (Desktop ↔ iOS / Android)
@@ -109,11 +109,11 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
    ```
 
 2. Klik **"Uji Kecepatan Semua"** untuk memeriksa latensi node secara massal, centang akun yang ingin ditautkan (mendukung penerapan otomatis zona waktu default), lalu simpan.
-3. 叠号 akan memprioritaskan penetapan node keluar tetap untuk akun dalam pool yang sama (routing lengket) dan otomatis melakukan failover jika node bermasalah. Ikon pada kartu akun akan menampilkan status proxy online/offline/belum dikonfigurasi. Dengan format `http://{account}:TOKEN@host:port` dari gateway pool proxy [Resin](https://github.com/Resinat/Resin), Anda tidak perlu lagi memelihara skrip aturan multi-port secara manual.
+3. Diehao akan memprioritaskan penetapan node keluar tetap untuk akun dalam pool yang sama (routing lengket) dan otomatis melakukan failover jika node bermasalah. Ikon pada kartu akun akan menampilkan status proxy online/offline/belum dikonfigurasi. Dengan format `http://{account}:TOKEN@host:port` dari gateway pool proxy [Resin](https://github.com/Resinat/Resin), Anda tidak perlu lagi memelihara skrip aturan multi-port secara manual.
 
 #### Cara 2: Menautkan Multi-Port Clash Verge per Akun (Windows / macOS)
 
-1. **Tambahkan Skrip Ekstensi Global**: Buka **Clash Verge**, masuk ke halaman **"Langganan (Profiles)"** di sebelah kiri, temukan **"Global Extension Script"**, klik kanan dan pilih **"Edit File"**, lalu masukkan skrip berikut:
+1. **Tambahkan Skrip Ekstensi Global**: Buka **Clash Verge**, masuk ke halaman **"Langganan (Profiles)"** di sebelah kiri, temukan **"Skrip Ekstensi Global (Global Extension Script)"**, klik kanan dan pilih **"Edit Berkas (Edit File)"**, lalu masukkan skrip berikut:
 
    <p align="center">
      <img src="docs/screenshots/clash-verge-script.jpg" alt="Edit skrip ekstensi global Clash Verge" width="76%" />
@@ -150,7 +150,7 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
    <p align="center">
      <img src="docs/screenshots/clash-verge-groups.jpg" alt="Pilih node berbeda untuk setiap grup kebijakan akun di Clash Verge" width="76%" />
    </p>
-3. **Tautkan Port di 叠号 dan Uji**: Buka **"Pengaturan Akun"** pada akun terkait di 叠号, isi alamat proxy lokal pada **"Proxy HTTP CONNECT"** (misalnya `http://127.0.0.1:17891` – `http://127.0.0.1:17895`, setiap port mewakili satu node keluar), lalu klik **"Uji Koneksi"** hingga berhasil; Anda juga dapat mengatur **"Zona Waktu Kustom"** di bawahnya sesuai kebutuhan.
+3. **Tautkan Port di Diehao dan Uji**: Buka **"Pengaturan Akun"** pada akun terkait di Diehao, isi alamat proxy lokal pada **"Proxy HTTP CONNECT"** (misalnya `http://127.0.0.1:17891` – `http://127.0.0.1:17895`, setiap port mewakili satu node keluar), lalu klik **"Uji Koneksi"** hingga berhasil; Anda juga dapat mengatur **"Zona Waktu Kustom"** di bawahnya sesuai kebutuhan.
 
 > **Catatan Platform**: Karena batasan mekanisme sistem Android, konfigurasi proxy terpisah per akun belum didukung di Android; Shadowrocket di macOS / iOS tidak mendukung pemisahan traffic berdasarkan port, sehingga disarankan menggunakan klien berbasis Clash yang mendukung multi `listeners` inbound dengan logika konfigurasi yang serupa.
 
@@ -199,32 +199,32 @@ Alat isolasi dan peralihan cepat multi-akun asisten AI lintas platform (macOS / 
 
 ## Unduh & Pemasangan
 
-Buka [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/releases) untuk mengunduh paket pemasangan sesuai platform Anda:
+Buka [Rilis GitHub](https://github.com/ldjx7/multi-agent-account-manager/releases) untuk mengunduh paket pemasangan sesuai platform Anda:
 
 | Platform | Berkas Unduhan | Arsitektur / Persyaratan Sistem |
 | --- | --- | --- |
 | macOS | `account-manager-macos-universal.dmg` | Apple Silicon & Intel (macOS 14.0+) |
 | Windows | `account-manager-windows-x64-setup.exe` | x64 (Windows 10 / 11) |
 | Android | `account-manager-android-universal-release.apk` | ABI Universal (Android 7.0+) |
-| iOS | `account-manager-ios-unsigned.ipa` | Paket arm64 belum ditandatangani (iOS 17.0+, perlu self-sign) |
+| iOS | `account-manager-ios-unsigned.ipa` | Paket arm64 belum ditandatangani (iOS 17.0+, perlu ditandatangani sendiri) |
 
 > `account-manager-macos-universal.app.tar.gz` hanya digunakan untuk pembaruan otomatis dalam aplikasi macOS. Untuk pemasangan pertama kali, silakan unduh `.dmg`.
 
 ### Catatan Pemasangan macOS
 
-1. **Seret ke Folder Applications**: Setelah membuka `account-manager-macos-universal.dmg`, pastikan untuk menyeret `叠号.app` ke folder `/Applications` sebelum menjalankannya. Jangan menjalankan langsung dari image DMG yang ter-mount, karena pembaruan otomatis dalam aplikasi tidak dapat menulis penggantian dan akan membuka folder hasil ekstrak untuk penggantian manual.
-2. **Peringatan `"叠号" is damaged and can't be opened` atau `Developer cannot be verified`**:
-   - Karena tidak ditandatangani dengan sertifikat developer berbayar Apple dan Notarization, macOS Gatekeeper menambahkan atribut karantina `com.apple.quarantine` pada aplikasi yang diunduh dari browser sehingga memicu peringatan "rusak".
+1. **Seret ke Folder Aplikasi (Applications)**: Setelah membuka `account-manager-macos-universal.dmg`, pastikan untuk menyeret `Diehao.app` ke folder `/Applications` sebelum menjalankannya. Jangan menjalankan langsung dari DMG yang sedang terpasang, karena pembaruan otomatis dalam aplikasi tidak dapat menulis penggantian dan akan membuka folder hasil ekstrak untuk penggantian manual.
+2. **Peringatan `"Diehao" rusak dan tidak dapat dibuka` atau `Pengembang tidak dapat diverifikasi`** (pesan asli macOS: `"Diehao" is damaged and can't be opened` / `Developer cannot be verified`):
+   - Karena tidak ditandatangani dengan sertifikat pengembang berbayar Apple dan Notarization, macOS Gatekeeper menambahkan atribut karantina `com.apple.quarantine` pada aplikasi yang diunduh dari browser sehingga memicu peringatan "rusak".
    - **Solusi 1 (Disarankan, hapus atribut karantina via Terminal)**:
 
      ```bash
-     xattr -rd com.apple.quarantine /Applications/叠号.app
+     xattr -rd com.apple.quarantine /Applications/Diehao.app
      ```
 
      Jika muncul pesan izin tidak mencukupi, gunakan:
 
      ```bash
-     sudo xattr -rd com.apple.quarantine /Applications/叠号.app
+     sudo xattr -rd com.apple.quarantine /Applications/Diehao.app
      ```
 
    - **Solusi 2 (Izinkan melalui Pengaturan Sistem)**: Klik "Batal" terlebih dahulu, lalu buka **Pengaturan Sistem → Privasi & Keamanan**, gulir ke bagian bawah untuk menemukan peringatan yang diblokir, dan klik **"Tetap Buka"**.
@@ -233,18 +233,18 @@ Buka [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/rele
 
 ### Catatan Pemasangan Windows
 
-1. **Pemblokiran Keamanan SmartScreen ("Windows protected your PC")**:
+1. **Pemblokiran Keamanan SmartScreen ("Windows melindungi PC Anda" / "Windows protected your PC")**:
    - Karena paket pemasangan tidak ditandatangani dengan sertifikat EV/OV berbayar, saat pertama kali menjalankan `account-manager-windows-x64-setup.exe`, Microsoft Defender SmartScreen mungkin menampilkan jendela peringatan.
-   - Klik **"More info" (Info selengkapnya)**, lalu klik **"Run anyway" (Tetap jalankan)** untuk memasang secara normal.
+   - Klik **"Info selengkapnya" (More info)**, lalu klik **"Tetap jalankan" (Run anyway)** untuk memasang secara normal.
 2. **Positif Palsu Antivirus & Verifikasi Hash**:
-   - Jika antivirus memblokir secara keliru, periksa hash resmi pada `platforms.windows.sha256` di `latest.json` pada halaman Release, lalu cocokan dengan berkas lokal sebelum mengizinkannya:
+   - Jika antivirus memblokir secara keliru, periksa hash resmi pada `platforms.windows.sha256` di `latest.json` pada halaman Rilis, lalu cocokan dengan berkas lokal sebelum mengizinkannya:
 
      ```powershell
      Get-FileHash .\account-manager-windows-x64-setup.exe -Algorithm SHA256
      ```
 
 3. **Ketergantungan WebView2 Runtime**:
-   - Bergantung pada Microsoft Edge WebView2 Runtime bawaan sistem. Windows 11 sudah menyertakannya secara default; untuk sebagian Windows 10 versi lama atau yang dipangkas, jika layar kosong atau gagal terbuka saat pertama kali dijalankan, silakan unduh "Evergreen Standalone Installer (x64)" dari [halaman resmi Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
+   - Bergantung pada Microsoft Edge WebView2 Runtime bawaan sistem. Windows 11 sudah menyertakannya secara default; untuk sebagian Windows 10 versi lama atau yang dipangkas, jika layar kosong atau gagal terbuka saat pertama kali dijalankan, silakan unduh penginstal mandiri "Evergreen Standalone Installer (x64)" dari [halaman resmi Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 4. **Izin Pemasangan & Penyimpanan Data**:
    - Jika memasang ke direktori yang dilindungi sistem, diperlukan otorisasi UAC. Konfigurasi akun dan direktori data WebView2 independen masing-masing akun disimpan di `%APPDATA%\com.ldjx.accountmanager\`, sehingga pemasangan ulang atau pembaruan dalam aplikasi tidak akan menghapus status login yang ada.
 
@@ -252,12 +252,12 @@ Buka [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/rele
 
 1. **Izinkan Pemasangan Aplikasi dari Sumber Tidak Dikenal**: Saat pertama kali memasang `.apk` maupun saat menggunakan pembaruan dalam aplikasi, sistem akan meminta izin "Izinkan pemasangan dari sumber tidak dikenal". Setelah diizinkan, kembali untuk memicu installer sistem.
 2. **Persyaratan Kernel WebView**: Isolasi multi-akun bergantung pada kemampuan `MULTI_PROFILE` dari Android System WebView; jika muncul pesan tidak didukung, perbarui Android System WebView (atau Chrome) melalui toko aplikasi atau pembaruan sistem.
-3. **Konsistensi Tanda Tangan**: Semua Release APK ditandatangani dengan kunci rilis tetap, sehingga dapat langsung menimpa/memperbarui versi lama dan mempertahankan semua status login multi-akun.
+3. **Konsistensi Tanda Tangan**: Semua APK rilis ditandatangani dengan kunci rilis tetap, sehingga dapat langsung menimpa/memperbarui versi lama dan mempertahankan semua status login multi-akun.
 
 ### Catatan Pemasangan iOS
 
 1. **Pemasangan Self-Sign**: `account-manager-ios-unsigned.ipa` adalah build tanpa tanda tangan; Anda dapat menggunakan **Sideloadly / SideStore / AltStore** dengan Apple ID pribadi untuk menandatangani dan memasangnya ke iPhone (memerlukan iOS 17.0+).
-2. **Percayai Sertifikat Saat Pertama Kali Dibuka**: Jika muncul pesan "Untrusted Developer" saat pertama kali dibuka, buka **Pengaturan → Umum → VPN & Manajemen Perangkat** untuk mempercayai sertifikat developer terkait (untuk iOS 16+ jika diminta mengaktifkan Mode Pengembang, buka **Pengaturan → Privasi & Keamanan → Mode Pengembang**, aktifkan lalu mulai ulang perangkat).
+2. **Percayai Sertifikat Saat Pertama Kali Dibuka**: Jika muncul pesan "Pengembang Tidak Tepercaya" (Untrusted Developer) saat pertama kali dibuka, buka **Pengaturan → Umum → VPN & Manajemen Perangkat** untuk mempercayai sertifikat pengembang terkait (untuk iOS 16+ jika diminta mengaktifkan Mode Pengembang, buka **Pengaturan → Privasi & Keamanan → Mode Pengembang**, aktifkan lalu mulai ulang perangkat).
 3. **Perpanjangan 7 Hari & Penyimpanan Data**: Masa berlaku tanda tangan Apple ID gratis adalah 7 hari. Sebelum kedaluwarsa, tanda tangani ulang/perpanjang menggunakan alat dan akun yang sama di tempat yang sama untuk mempertahankan akun lokal dan status login (dapat juga diperpanjang secara nirkabel melalui SideStore).
 4. **Keterangan Izin**: Saat menggunakan fitur sinkronisasi transfer langsung via pindai QR, berikan izin **"Kamera"** dan **"Jaringan Lokal"** sesuai dialog sistem.
 
@@ -268,7 +268,7 @@ Buka [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/rele
 - **Pemeriksaan Pembaruan di Klien**: Di desktop, klik tombol **"Perbarui"** di bagian bawah bilah kiri; di seluler, buka **"Saya → Periksa Pembaruan"** untuk memeriksa versi terbaru, mengunduh, memverifikasi, dan memasang dengan satu klik (iOS mengarahkan ke halaman rilis untuk mengunduh IPA terbaru); aplikasi juga melakukan pemeriksaan senyap sekali saat dimulai dan menampilkan titik merah jika ada pembaruan.
 - **Merilis Versi Baru bagi Pengelola**:
   1. Perbarui nomor versi aplikasi secara bersamaan di `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, dan `src-tauri/tauri.conf.json`.
-  2. Commit dan push tag `v*` (GitHub Actions akan otomatis mengompilasi paket untuk keempat platform: macOS / Windows / Android / iOS, membuat `latest.json`, dan membuat Release):
+  2. Commit lalu dorong tag `v*` (GitHub Actions akan otomatis mengompilasi paket untuk keempat platform: macOS / Windows / Android / iOS, membuat `latest.json`, dan membuat Rilis):
 
      ```bash
      git tag v0.3.0
@@ -294,5 +294,5 @@ cd relay-worker && npx wrangler deploy
 ## Referensi & Ucapan Terima Kasih
 
 - [qybaihe/botark](https://github.com/qybaihe/botark): Menjadi referensi konsep workbench koneksi langsung protokol asli untuk menyempurnakan kemampuan Muse (Noise + Protobuf), kirim/terima sesi asli Hark, dan pengiriman protokol rich media.
-- [Resinat/Resin](https://github.com/Resinat/Resin): Menjadi referensi desain routing lengket (Sticky Session) gateway pool proxy dan pemisahan sesi `{account}` untuk membangun pool proxy router bawaan 叠号 serta mekanisme failover otomatis.
+- [Resinat/Resin](https://github.com/Resinat/Resin): Menjadi referensi desain routing lengket gateway pool proxy dan pemisahan sesi `{account}` untuk membangun pool proxy router bawaan Diehao serta mekanisme failover otomatis.
 - Proyek ini bergabung dengan dan berterima kasih kepada komunitas sumber terbuka [LINUX DO](https://linux.do/), serta dirilis di bawah lisensi [Apache-2.0](LICENSE).

@@ -88,9 +88,9 @@ pub fn extract_cue_token(cookie_header: &str) -> Option<String> {
 
 pub fn extract_cue_callback_token(callback_url: &str, expected_nonce: Option<&str>) -> Result<String, String> {
   let parsed = url::Url::parse(callback_url.trim())
-    .map_err(|_| "Cue 回调地址格式无效".to_string())?;
+    .map_err(|_| "Format alamat callback Cue tidak valid".to_string())?;
   if !matches!(parsed.scheme(), "cue" | "cuedev") {
-    return Err("Cue 回调协议不匹配".to_string());
+    return Err("Protokol callback Cue tidak cocok".to_string());
   }
   if let Some(err) = parsed
     .query_pairs()
@@ -98,7 +98,7 @@ pub fn extract_cue_callback_token(callback_url: &str, expected_nonce: Option<&st
     .map(|(_, v)| v.trim().to_string())
     .filter(|s| !s.is_empty())
   {
-    return Err(format!("Cue 登录未完成: {err}"));
+    return Err(format!("Masuk Cue belum selesai: {err}"));
   }
   if let Some(expected) = expected_nonce.filter(|s| !s.is_empty()) {
     let actual = parsed
@@ -107,7 +107,7 @@ pub fn extract_cue_callback_token(callback_url: &str, expected_nonce: Option<&st
       .map(|(_, v)| v.trim().to_string())
       .unwrap_or_default();
     if actual != expected {
-      return Err("Cue 登录回调 nonce 校验失败".to_string());
+      return Err("Verifikasi nonce callback masuk Cue gagal".to_string());
     }
   }
   parsed
@@ -115,7 +115,7 @@ pub fn extract_cue_callback_token(callback_url: &str, expected_nonce: Option<&st
     .find(|(k, _)| k == "token" || k == "login_code")
     .map(|(_, v)| decode_cookie_value(v.trim()))
     .filter(|s| !s.is_empty())
-    .ok_or_else(|| "Cue 登录回调缺少 token".to_string())
+    .ok_or_else(|| "Callback masuk Cue tidak memiliki token".to_string())
 }
 
 pub fn extract_cue_token_from_input(raw: &str) -> Option<String> {
@@ -282,13 +282,13 @@ async fn cue_rpc_post(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Cue RPC 请求失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Permintaan RPC Cue gagal: {e}")),
   };
 
   let status = resp.status();
   let text = resp.text().await.unwrap_or_default();
   if status.as_u16() == 401 || status.as_u16() == 403 {
-    return ProtocolOutcome::NeedsAuth(format!("Cue 登录已失效 (HTTP {})", status.as_u16()));
+    return ProtocolOutcome::NeedsAuth(format!("Sesi Cue kedaluwarsa (HTTP {})", status.as_u16()));
   }
 
   let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -303,13 +303,13 @@ async fn cue_rpc_post(
       .unwrap_or("");
     if code == "unauthenticated" || code == "permission_denied" {
       return ProtocolOutcome::NeedsAuth(if msg.is_empty() {
-        format!("Cue 认证失效 ({code})")
+        format!("Autentikasi Cue kedaluwarsa ({code})")
       } else {
-        format!("Cue 认证失效: {msg}")
+        format!("Autentikasi Cue kedaluwarsa: {msg}")
       });
     }
     return ProtocolOutcome::FallbackWebView(if msg.is_empty() {
-      format!("Cue RPC {service_method} 返回 HTTP {}", status.as_u16())
+      format!("RPC Cue {service_method} mengembalikan HTTP {}", status.as_u16())
     } else {
       format!("Cue RPC {service_method}: {msg}")
     });
@@ -324,7 +324,7 @@ pub async fn check_session(
   cookie_header: &str,
 ) -> ProtocolOutcome<CueIdentity> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth("Cookie masuk Cue tidak ada".to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 20) {
@@ -353,7 +353,7 @@ pub async fn check_session(
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty());
   let Some(user_id) = user_id else {
-    return ProtocolOutcome::NeedsAuth("Cue 用户登录态无效".to_string());
+    return ProtocolOutcome::NeedsAuth("Sesi pengguna Cue tidak valid".to_string());
   };
 
   let email = data
@@ -456,10 +456,10 @@ fn build_cue_quota(
         let plan_value = if left_i <= 0 {
           "已用尽（剩余 0）".to_string()
         } else {
-          format!("余 {left_i} 积分")
+          format!("Sisa {left_i} kredit")
         };
         let detail = QuotaDetail {
-          plan_label: "免费额度".to_string(),
+          plan_label: "Kuota gratis".to_string(),
           plan_value: plan_value.clone(),
           plan_subtext: Some(format!("剩余 {left_i}")),
           plan_used_percent: used_pct,
@@ -520,11 +520,11 @@ fn build_cue_quota(
     let rem_i = rem_daily.round() as i64;
     let cap_i = cap_daily.round() as i64;
     let plan_label = if refresh_interval == "daily" {
-      "每日积分".to_string()
+      "Kredit harian".to_string()
     } else if !membership.is_empty() {
-      format!("{} 积分", membership.to_ascii_uppercase())
+      format!("{} kredit", membership.to_ascii_uppercase())
     } else {
-      "周期积分".to_string()
+      "Kredit periode".to_string()
     };
     let extra_pool = total
       .map(|t| (t - rem_daily).max(0.0))
@@ -539,8 +539,8 @@ fn build_cue_quota(
     };
     let (extra_label, extra_value, extra_used_percent) = if extra_i > 0 {
       (
-        Some("额外积分".to_string()),
-        Some(format!("余 {extra_i}")),
+        Some("Kredit tambahan".to_string()),
+        Some(format!("Sisa {extra_i}")),
         None,
       )
     } else {
@@ -549,11 +549,11 @@ fn build_cue_quota(
     let detail = QuotaDetail {
       plan_label,
       plan_value: plan_value.clone(),
-      plan_subtext: Some(format!("余 {rem_i}/{cap_i} 积分")),
+      plan_subtext: Some(format!("Sisa {rem_i}/{cap_i} kredit")),
       plan_used_percent: Some(used_pct),
       extra_label,
       extra_value,
-      extra_subtext: total.map(|t| format!("总可用 {} 积分", t.round() as i64)),
+      extra_subtext: total.map(|t| format!("Total tersedia {} kredit", t.round() as i64)),
       extra_used_percent,
     };
     return (Some(plan_value), Some(rem_pct), Some(detail));
@@ -567,14 +567,14 @@ fn build_cue_quota(
   }
   let rem_i = rem_total.round() as i64;
   let plan_label = if !membership.is_empty() {
-    format!("{} 积分", membership.to_ascii_uppercase())
+    format!("{} kredit", membership.to_ascii_uppercase())
   } else {
-    "可用积分".to_string()
+    "Kredit tersedia".to_string()
   };
   let (plan_value, used_pct, rem_pct) = if rem_i <= 0 {
     ("已用尽（剩余 0）".to_string(), Some(100), Some(0))
   } else {
-    (format!("余 {rem_i} 积分"), None, None)
+    (format!("Sisa {rem_i} kredit"), None, None)
   };
   let detail = QuotaDetail {
     plan_label,
@@ -680,7 +680,7 @@ pub async fn list_cue_agents(
 ) -> ProtocolOutcome<Vec<crate::storage::CueAgentProfile>> {
   let token = extract_cue_token(cookie_header);
   if token.is_none() && cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("未找到有效的 Cue 登录凭据".to_string());
+    return ProtocolOutcome::NeedsAuth("Kredensial masuk Cue yang valid tidak ditemukan".to_string());
   }
   let client = match build_protocol_http_client(proxy_url, 20) {
     Ok(c) => c,
@@ -815,7 +815,7 @@ async fn resolve_session_uid(
     return ProtocolOutcome::Ok((uid, url));
   }
 
-  ProtocolOutcome::FallbackWebView("Cue 未找到可用 Agent 会话".to_string())
+  ProtocolOutcome::FallbackWebView("Cue tidak menemukan sesi Agent yang tersedia".to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -1035,7 +1035,7 @@ impl CueStreamAccumulator {
         }
         if let Some(err_type) = ev.get("errorType").and_then(|v| v.as_str()) {
           if !err_type.trim().is_empty() && self.error_msg.is_none() {
-            self.error_msg = Some(format!("Cue 响应异常: {err_type}"));
+            self.error_msg = Some(format!("Kesalahan respons Cue: {err_type}"));
           }
         }
         changed
@@ -1064,7 +1064,7 @@ impl CueStreamAccumulator {
             let desc = ev
               .get("description")
               .and_then(|v| v.as_str())
-              .unwrap_or("Cue 任务运行出错")
+              .unwrap_or("Tugas Cue mengalami kesalahan")
               .trim()
               .to_string();
             if !desc.is_empty() {
@@ -1104,7 +1104,7 @@ impl CueStreamAccumulator {
       let msg = obj
         .get("message")
         .and_then(|v| v.as_str())
-        .unwrap_or("Cue Agent 返回错误")
+        .unwrap_or("Agent Cue mengembalikan kesalahan")
         .trim()
         .to_string();
       if !msg.is_empty() {
@@ -1258,7 +1258,7 @@ async fn open_cue_socketio_ws(
 
   let mut req = match ws_url.as_str().into_client_request() {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Cue WS 请求构造失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal membuat permintaan WS Cue: {e}")),
   };
   {
     let headers = req.headers_mut();
@@ -1272,7 +1272,7 @@ async fn open_cue_socketio_ws(
   let tcp_stream = match crate::proxy_bridge::connect_proxied_tcp(proxy_url, "api.manus.im", 443).await
   {
     Ok(s) => s,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Cue WS 代理连接失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Koneksi proksi WS Cue gagal: {e}")),
   };
 
   let (mut ws, _) = match tokio::time::timeout(
@@ -1282,15 +1282,15 @@ async fn open_cue_socketio_ws(
   .await
   {
     Ok(Ok(pair)) => pair,
-    Ok(Err(e)) => return ProtocolOutcome::FallbackWebView(format!("Cue WS 握手失败: {e}")),
-    Err(_) => return ProtocolOutcome::FallbackWebView("Cue WS 握手超时".to_string()),
+    Ok(Err(e)) => return ProtocolOutcome::FallbackWebView(format!("Jabat tangan WS Cue gagal: {e}")),
+    Err(_) => return ProtocolOutcome::FallbackWebView("Jabat tangan WS Cue habis waktu".to_string()),
   };
 
   let open_deadline = Instant::now() + Duration::from_secs(10);
   loop {
     let rem = open_deadline.saturating_duration_since(Instant::now());
     if rem.is_zero() {
-      return ProtocolOutcome::FallbackWebView("Cue Engine.IO open 超时".to_string());
+      return ProtocolOutcome::FallbackWebView("Open Engine.IO Cue habis waktu".to_string());
     }
     match tokio::time::timeout(rem, ws.next()).await {
       Ok(Some(Ok(Message::Text(t)))) => {
@@ -1305,7 +1305,7 @@ async fn open_cue_socketio_ws(
         let _ = ws.send(Message::Pong(p)).await;
       }
       Ok(Some(Ok(_))) => continue,
-      _ => return ProtocolOutcome::FallbackWebView("Cue Engine.IO open 读取失败".to_string()),
+      _ => return ProtocolOutcome::FallbackWebView("Gagal membaca open Engine.IO Cue".to_string()),
     }
   }
 
@@ -1315,14 +1315,14 @@ async fn open_cue_socketio_ws(
     "40".to_string()
   };
   if ws.send(Message::Text(connect_pkt.into())).await.is_err() {
-    return ProtocolOutcome::FallbackWebView("Cue Socket.IO CONNECT 发送失败".to_string());
+    return ProtocolOutcome::FallbackWebView("Gagal mengirim CONNECT Socket.IO Cue".to_string());
   }
 
   let ack_deadline = Instant::now() + Duration::from_secs(10);
   loop {
     let rem = ack_deadline.saturating_duration_since(Instant::now());
     if rem.is_zero() {
-      return ProtocolOutcome::FallbackWebView("Cue Socket.IO CONNECT 确认超时".to_string());
+      return ProtocolOutcome::FallbackWebView("Konfirmasi CONNECT Socket.IO Cue habis waktu".to_string());
     }
     match tokio::time::timeout(rem, ws.next()).await {
       Ok(Some(Ok(Message::Text(t)))) => {
@@ -1334,14 +1334,14 @@ async fn open_cue_socketio_ws(
           break;
         }
         if t.starts_with("44") {
-          return ProtocolOutcome::NeedsAuth(format!("Cue Socket.IO 鉴权失败: {t}"));
+          return ProtocolOutcome::NeedsAuth(format!("Autentikasi Socket.IO Cue gagal: {t}"));
         }
       }
       Ok(Some(Ok(Message::Ping(p)))) => {
         let _ = ws.send(Message::Pong(p)).await;
       }
       Ok(Some(Ok(_))) => continue,
-      _ => return ProtocolOutcome::FallbackWebView("Cue Socket.IO CONNECT Ack 失败".to_string()),
+      _ => return ProtocolOutcome::FallbackWebView("Ack CONNECT Socket.IO Cue gagal".to_string()),
     }
   }
 
@@ -1365,7 +1365,7 @@ async fn open_cue_socketio_ws(
     .await
     .is_err()
   {
-    return ProtocolOutcome::FallbackWebView("Cue join_session 发送失败".to_string());
+    return ProtocolOutcome::FallbackWebView("Gagal mengirim join_session Cue".to_string());
   }
 
   ProtocolOutcome::Ok(ws)
@@ -1415,7 +1415,7 @@ pub async fn send_and_stream_reply_with_meta(
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<CueSendResult> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth("Cookie masuk Cue tidak ada".to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 25) {
@@ -1475,7 +1475,7 @@ pub async fn send_and_stream_reply_with_meta(
     .await
     .is_err()
   {
-    return ProtocolOutcome::FallbackWebView("Cue user_message 发送失败".to_string());
+    return ProtocolOutcome::FallbackWebView("Gagal mengirim user_message Cue".to_string());
   }
 
   let mut acc = CueStreamAccumulator {
@@ -1570,7 +1570,7 @@ pub async fn send_and_stream_reply_with_meta(
       "[cue-ws] empty reply for session={} user_acked={} seen_running={} settled={}",
       session_uid, acc.user_msg_acked, acc.seen_running, acc.settled
     );
-    return ProtocolOutcome::FallbackWebView("Cue 未返回有效回复".to_string());
+    return ProtocolOutcome::FallbackWebView("Cue tidak mengembalikan balasan yang valid".to_string());
   }
 
   let last_event_id = acc.last_event_id.clone();
@@ -1698,7 +1698,7 @@ pub async fn fetch_session_messages(
   bound_thread_url: Option<&str>,
 ) -> ProtocolOutcome<(String, String, Vec<CueRemoteMessage>, Option<String>)> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth("Cookie masuk Cue tidak ada".to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 20) {
@@ -1727,13 +1727,13 @@ pub async fn fetch_session_messages(
     {
       Ok(r) => r,
       Err(e) => {
-        last_err = Some(format!("Cue 会话拉取失败: {e}"));
+        last_err = Some(format!("Gagal mengambil sesi Cue: {e}"));
         continue;
       }
     };
     let status = resp.status();
     if status.as_u16() == 401 || status.as_u16() == 403 {
-      return ProtocolOutcome::NeedsAuth(format!("Cue 登录已失效 (HTTP {})", status.as_u16()));
+      return ProtocolOutcome::NeedsAuth(format!("Sesi Cue kedaluwarsa (HTTP {})", status.as_u16()));
     }
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -1741,7 +1741,7 @@ pub async fn fetch_session_messages(
       continue;
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-      last_err = Some("Cue getSessionView JSON 无效".to_string());
+      last_err = Some("JSON getSessionView Cue tidak valid".to_string());
       continue;
     };
     let (msgs, latest_event_id) = parse_session_view_messages(&parsed);
@@ -1750,7 +1750,7 @@ pub async fn fetch_session_messages(
     }
   }
 
-  ProtocolOutcome::FallbackWebView(last_err.unwrap_or_else(|| "Cue getSessionView 请求失败".to_string()))
+  ProtocolOutcome::FallbackWebView(last_err.unwrap_or_else(|| "Permintaan getSessionView Cue gagal".to_string()))
 }
 
 #[allow(dead_code)]
@@ -1770,7 +1770,7 @@ pub async fn run_cue_session_listener(
   event_tx: tokio::sync::mpsc::UnboundedSender<(String, Option<String>, Vec<CueRemoteMessage>)>,
 ) -> CueListenerOutcome {
   if cookie_header.trim().is_empty() {
-    return CueListenerOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return CueListenerOutcome::NeedsAuth("Cookie masuk Cue tidak ada".to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 20) {
@@ -1902,16 +1902,16 @@ pub async fn run_cue_session_listener(
             last_activity = Instant::now();
           }
           Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
-            return CueListenerOutcome::Disconnected("Cue WS 已关闭".to_string());
+            return CueListenerOutcome::Disconnected("WS Cue ditutup".to_string());
           }
           Ok(Some(Ok(_))) => {}
           Ok(Some(Err(e))) => {
-            return CueListenerOutcome::Disconnected(format!("Cue WS 读取出错: {e}"));
+            return CueListenerOutcome::Disconnected(format!("Kesalahan membaca WS Cue: {e}"));
           }
           Err(_) => {
             if last_activity.elapsed() >= Duration::from_secs(90) {
               let _ = ws.close(None).await;
-              return CueListenerOutcome::Disconnected("Cue WS 心跳超时".to_string());
+              return CueListenerOutcome::Disconnected("Detak jantung WS Cue habis waktu".to_string());
             }
           }
         }

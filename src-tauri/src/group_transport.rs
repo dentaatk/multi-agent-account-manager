@@ -31,38 +31,38 @@ pub fn normalize_external_agent_input(
   created_at_ms: Option<u64>,
 ) -> Result<ExternalAgentRecord, String> {
   let clean_id = match id.map(str::trim).filter(|s| !s.is_empty()) {
-    Some(raw) => normalize_uuid(raw).ok_or_else(|| "外部成员 ID 格式非法".to_string())?,
+    Some(raw) => normalize_uuid(raw).ok_or_else(|| "Format ID anggota eksternal tidak valid".to_string())?,
     None => Uuid::new_v4().hyphenated().to_string(),
   };
   let clean_name: String = name.trim().chars().take(40).collect();
   if clean_name.is_empty() {
-    return Err("成员名称不能为空".to_string());
+    return Err("Nama anggota wajib diisi".to_string());
   }
 
   match kind {
     ExternalAgentKind::OpenaiApi => {
       let raw_url = base_url.trim();
       if raw_url.is_empty() {
-        return Err("API Base URL 不能为空".to_string());
+        return Err("API Base URL wajib diisi".to_string());
       }
       let candidate = if raw_url.contains("://") {
         raw_url.to_string()
       } else {
         format!("https://{raw_url}")
       };
-      let parsed = Url::parse(&candidate).map_err(|_| "API Base URL 格式无效".to_string())?;
+      let parsed = Url::parse(&candidate).map_err(|_| "Format API Base URL tidak valid".to_string())?;
       let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
       let is_local_http = parsed.scheme() == "http"
         && matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
       if parsed.scheme() != "https" && !is_local_http {
-        return Err("API Base URL 仅支持 https:// 或本机 http://localhost".to_string());
+        return Err("API Base URL hanya mendukung https:// atau http://localhost lokal".to_string());
       }
       if host.is_empty() {
-        return Err("API Base URL 缺少有效主机名".to_string());
+        return Err("API Base URL tidak memiliki nama host yang valid".to_string());
       }
       let clean_model: String = model.trim().chars().take(120).collect();
       if clean_model.is_empty() {
-        return Err("请填写模型名称（Model）".to_string());
+        return Err("Isi nama model (Model)".to_string());
       }
       Ok(ExternalAgentRecord {
         id: clean_id,
@@ -80,13 +80,13 @@ pub fn normalize_external_agent_input(
     ExternalAgentKind::LocalCli => {
       let clean_cmd = command.trim();
       if clean_cmd.is_empty() {
-        return Err("CLI 命令不能为空（例如 claude 或 codex）".to_string());
+        return Err("Perintah CLI wajib diisi (misalnya claude atau codex)".to_string());
       }
       if clean_cmd.contains('\n') || clean_cmd.contains('\r') || clean_cmd.contains('\0') {
-        return Err("CLI 命令包含非法控制字符".to_string());
+        return Err("Perintah CLI berisi karakter kontrol yang tidak valid".to_string());
       }
       if clean_cmd.chars().count() > 260 {
-        return Err("CLI 命令长度不能超过 260 个字符".to_string());
+        return Err("Perintah CLI tidak boleh lebih dari 260 karakter".to_string());
       }
       let clean_args: Vec<String> = args
         .into_iter()
@@ -186,7 +186,7 @@ where
     .connect_timeout(Duration::from_secs(15))
     .timeout(Duration::from_secs(120))
     .build()
-    .map_err(|e| format!("初始化 API HTTP 客户端失败: {e}"))?;
+    .map_err(|e| format!("Gagal menginisialisasi klien HTTP API: {e}"))?;
 
   let mut messages = Vec::new();
   if !system_prompt.trim().is_empty() {
@@ -206,7 +206,7 @@ where
     "messages": messages,
   });
 
-  let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("序列化 API 请求失败: {e}"))?;
+  let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("Gagal menyerialisasi permintaan API: {e}"))?;
   let mut req = client
     .post(&endpoint)
     .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -218,7 +218,7 @@ where
   let mut resp = req
     .send()
     .await
-    .map_err(|e| format!("请求模型 API 失败: {e}"))?;
+    .map_err(|e| format!("Permintaan ke API model gagal: {e}"))?;
 
   let status = resp.status();
   if !status.is_success() {
@@ -246,9 +246,9 @@ where
     let raw_json = resp
       .text()
       .await
-      .map_err(|e| format!("读取模型响应失败: {e}"))?;
+      .map_err(|e| format!("Gagal membaca respons model: {e}"))?;
     let parsed: Value =
-      serde_json::from_str(&raw_json).map_err(|e| format!("解析模型 JSON 失败: {e}"))?;
+      serde_json::from_str(&raw_json).map_err(|e| format!("Gagal mengurai JSON model: {e}"))?;
     let reply = parsed
       .get("choices")
       .and_then(|c| c.get(0))
@@ -257,7 +257,7 @@ where
       .and_then(|v| v.as_str())
       .map(|s| s.trim().to_string())
       .filter(|s| !s.is_empty())
-      .ok_or_else(|| "API 返回的 JSON 中缺少回复内容".to_string())?;
+      .ok_or_else(|| "JSON dari API tidak berisi konten balasan".to_string())?;
     return Ok(reply);
   }
 
@@ -269,7 +269,7 @@ where
   while let Some(chunk) = resp
     .chunk()
     .await
-    .map_err(|e| format!("流式读取 API 响应中断: {e}"))?
+    .map_err(|e| format!("Pembacaan streaming respons API terputus: {e}"))?
   {
     if raw_fallback.len() < 16384 {
       let take = (16384 - raw_fallback.len()).min(chunk.len());
@@ -313,7 +313,7 @@ where
 
   let final_text = accumulated.trim().to_string();
   if final_text.is_empty() {
-    return Err("模型 API 未返回有效回复文本".to_string());
+    return Err("API model tidak mengembalikan teks balasan yang valid".to_string());
   }
   Ok(final_text)
 }
@@ -395,7 +395,7 @@ where
 
   let mut child = cmd
     .spawn()
-    .map_err(|e| format!("启动本地 CLI「{}」失败: {e}", agent.command))?;
+    .map_err(|e| format!("Gagal memulai CLI lokal “{}”: {e}", agent.command))?;
 
   if let (Some(mut stdin_handle), Some(input_text)) = (child.stdin.take(), stdin_payload) {
     std::thread::spawn(move || {
@@ -449,7 +449,7 @@ where
             let _ = child.kill();
             let _ = child.wait();
             let _ = tx_done.send(CliStreamEvent::Finished(Err(
-              "本地 CLI 执行超时（120 秒）".to_string(),
+              "Eksekusi CLI lokal habis waktu (120 detik)".to_string(),
             )));
             return;
           }
@@ -457,7 +457,7 @@ where
         }
         Err(err) => {
           let _ = tx_done.send(CliStreamEvent::Finished(Err(format!(
-            "等待 CLI 进程退出失败: {err}"
+            "Gagal menunggu proses CLI selesai: {err}"
           ))));
           return;
         }
@@ -475,7 +475,7 @@ where
     let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
     if remain.is_zero() {
       let _ = kill_tx.send(());
-      return Err("本地 CLI 执行超时（120 秒）".to_string());
+      return Err("Eksekusi CLI lokal habis waktu (120 detik)".to_string());
     }
     match tokio::time::timeout(remain, rx.recv()).await {
       Ok(Some(CliStreamEvent::Stdout(chunk))) => {
@@ -496,7 +496,7 @@ where
       Ok(None) => break,
       Err(_) => {
         let _ = kill_tx.send(());
-        return Err("本地 CLI 执行超时（120 秒）".to_string());
+        return Err("Eksekusi CLI lokal habis waktu (120 detik)".to_string());
       }
     }
   }
@@ -507,16 +507,16 @@ where
     Some(Ok(Some(code))) if code != 0 && final_out.is_empty() => {
       let err_detail: String = stderr_acc.trim().chars().take(240).collect();
       if err_detail.is_empty() {
-        Err(format!("本地 CLI 退出码 {code}，未返回内容"))
+        Err(format!("CLI lokal keluar dengan kode {code} tanpa konten"))
       } else {
-        Err(format!("CLI 错误({code}): {err_detail}"))
+        Err(format!("Kesalahan CLI ({code}): {err_detail}"))
       }
     }
     _ => {
       if final_out.is_empty() {
         let err_detail: String = stderr_acc.trim().chars().take(240).collect();
         if err_detail.is_empty() {
-          Err("本地 CLI 未输出有效内容".to_string())
+          Err("CLI lokal tidak menghasilkan konten yang valid".to_string())
         } else {
           Err(err_detail)
         }

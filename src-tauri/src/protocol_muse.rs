@@ -138,10 +138,10 @@ pub async fn auth_check(
   cookie_header: &str,
 ) -> ProtocolOutcome<bool> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth("Cookie masuk Muse tidak ada".to_string());
   }
   let Ok(client) = build_protocol_http_client(proxy_url, 15) else {
-    return ProtocolOutcome::FallbackWebView("初始化 Muse 协议客户端失败".to_string());
+    return ProtocolOutcome::FallbackWebView("Gagal menginisialisasi klien protokol Muse".to_string());
   };
   let resp = match client
     .post(format!("{MUSE_ORIGIN}/api/auth/check"))
@@ -151,20 +151,20 @@ pub async fn auth_check(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 鉴权请求失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Permintaan autentikasi Muse gagal: {e}")),
   };
   let status = resp.status().as_u16();
   let body_text = resp.text().await.unwrap_or_default();
   if status == 401 || status == 403 {
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    return ProtocolOutcome::NeedsAuth("Sesi Muse kedaluwarsa".to_string());
   }
   if let Ok(v) = serde_json::from_str::<Value>(&body_text) {
     if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
       return ProtocolOutcome::Ok(true);
     }
-    return ProtocolOutcome::NeedsAuth("Muse 会话未登录".to_string());
+    return ProtocolOutcome::NeedsAuth("Sesi Muse belum masuk".to_string());
   }
-  ProtocolOutcome::FallbackWebView("Muse 鉴权响应解析失败".to_string())
+  ProtocolOutcome::FallbackWebView("Gagal mengurai respons autentikasi Muse".to_string())
 }
 
 fn format_muse_reset_epoch(raw_ts: f64) -> Option<String> {
@@ -182,18 +182,18 @@ fn format_muse_reset_epoch(raw_ts: f64) -> Option<String> {
     .unwrap_or(0);
   let diff = secs - now_secs;
   if diff <= 60 {
-    return Some("即将重置".to_string());
+    return Some("Segera direset".to_string());
   }
   let mins = (diff + 59) / 60;
   if mins < 60 {
-    return Some(format!("约 {mins} 分钟后重置"));
+    return Some(format!("Direset dalam sekitar {mins} menit"));
   }
   let hours = mins / 60;
   if hours < 24 {
-    return Some(format!("约 {hours} 小时后重置"));
+    return Some(format!("Direset dalam sekitar {hours} jam"));
   }
   let days = (hours + 11) / 24;
-  Some(format!("约 {days} 天后重置"))
+  Some(format!("Direset dalam sekitar {days} hari"))
 }
 
 fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u8>, QuotaDetail)> {
@@ -228,10 +228,10 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
     .filter(|t| !t.is_empty())
     .or(tier_name)
     .unwrap_or(match sub_type {
-      "PAID" => "订阅版",
-      "COMPLIMENTARY" => "赠送版",
-      "FREE" => "免费版",
-      _ => "基础额度",
+      "PAID" => "Versi langganan",
+      "COMPLIMENTARY" => "Versi hadiah",
+      "FREE" => "Versi gratis",
+      _ => "Kuota dasar",
     })
     .to_string();
 
@@ -268,7 +268,7 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
     if state_str == "UNLIMITED" {
       "无限额度".to_string()
     } else if let Some(up) = plan_used_percent {
-      format!("已使用 {up}%")
+      format!("Terpakai {up}%")
     } else if q_status == "DEPLETED" {
       "已用尽".to_string()
     } else if q_status == "LOW" {
@@ -321,14 +321,14 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|t| !t.is_empty())
-        .unwrap_or("额外的使用额度")
+        .unwrap_or("Kuota penggunaan tambahan")
         .to_string();
       let used_pct = topup_tot
         .filter(|t| *t > 0.0)
         .zip(topup_bal)
         .map(|(t, b)| (((t - b) / t) * 100.0).round().clamp(0.0, 100.0) as u8);
-      let val = topup_val.or_else(|| used_pct.map(|p| format!("已使用 {p}%")));
-      (Some(label), val, Some("从不过期".to_string()), used_pct)
+      let val = topup_val.or_else(|| used_pct.map(|p| format!("Terpakai {p}%")));
+      (Some(label), val, Some("Tidak pernah kedaluwarsa".to_string()), used_pct)
     } else {
       (None, None, None, None)
     };
@@ -548,10 +548,10 @@ pub async fn fetch_gateway_creds(
       .await
     {
       Ok(r) => r,
-      Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse lease-vm 失败: {e}")),
+      Err(e) => return ProtocolOutcome::FallbackWebView(format!("lease-vm Muse gagal: {e}")),
     };
     if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
-      return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+      return ProtocolOutcome::NeedsAuth("Sesi Muse kedaluwarsa".to_string());
     }
     if !resp.status().is_success() {
       continue;
@@ -577,7 +577,7 @@ pub async fn fetch_gateway_creds(
   }
 
   let Some((vm_id, vm_name, gateway_url)) = leased else {
-    return ProtocolOutcome::FallbackWebView("Muse VM 暂未分配，回退 WebView".to_string());
+    return ProtocolOutcome::FallbackWebView("VM Muse belum dialokasikan; kembali ke WebView".to_string());
   };
 
   let tok_resp = match client
@@ -588,13 +588,13 @@ pub async fn fetch_gateway_creds(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 获取 token 失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal mendapatkan token Muse: {e}")),
   };
   let Ok(tok_json) = tok_resp.json::<Value>().await else {
-    return ProtocolOutcome::FallbackWebView("Muse token JSON 无效".to_string());
+    return ProtocolOutcome::FallbackWebView("JSON token Muse tidak valid".to_string());
   };
   let Some(auth_token) = tok_json.get("token").and_then(|s| s.as_str()).filter(|s| !s.is_empty()) else {
-    return ProtocolOutcome::FallbackWebView("Muse 缺少 gateway auth_token".to_string());
+    return ProtocolOutcome::FallbackWebView("Muse tidak memiliki gateway auth_token".to_string());
   };
 
   let mut notary_token = tok_json
@@ -622,7 +622,7 @@ pub async fn fetch_gateway_creds(
     .as_deref()
     .is_some_and(|t| t.starts_with("delegation."))
   {
-    return ProtocolOutcome::FallbackWebView("机密 VM (CVM) 需网页端证明，自动回退 WebView".to_string());
+    return ProtocolOutcome::FallbackWebView("VM rahasia (CVM) memerlukan pembuktian sisi web; otomatis kembali ke WebView".to_string());
   }
 
   ProtocolOutcome::Ok(MuseGatewayCreds {
@@ -789,7 +789,7 @@ fn encrypt_noise_request(
     let mut out = vec![0u8; plain.len() + 16];
     let n = transport
       .write_message(*send_nonce, &plain, &mut out)
-      .map_err(|e| format!("Noise 加密帧失败: {e}"))?;
+      .map_err(|e| format!("Enkripsi bingkai Noise gagal: {e}"))?;
     *send_nonce += 1;
     out.truncate(n);
     frames.push(out);
@@ -896,7 +896,7 @@ impl MuseNoiseConn {
         .ws
         .send(Message::Binary(f.into()))
         .await
-        .map_err(|e| format!("Muse Noise 发送帧失败: {e}"))?;
+        .map_err(|e| format!("Gagal mengirim bingkai Noise Muse: {e}"))?;
     }
     Ok(())
   }
@@ -912,14 +912,14 @@ impl MuseNoiseConn {
       let raw_ws = match next_msg {
         Ok(Some(Ok(Message::Binary(b)))) => b,
         Ok(Some(Ok(_))) => continue,
-        Ok(_) => return Err(MuseReadErr::Fatal("Muse Noise 连接已关闭".to_string())),
+        Ok(_) => return Err(MuseReadErr::Fatal("Koneksi Noise Muse ditutup".to_string())),
         Err(_) => return Err(MuseReadErr::Timeout),
       };
       let mut plain = vec![0u8; raw_ws.len() + 32];
       let pn = self
         .transport
         .read_message(self.recv_nonce, &raw_ws, &mut plain)
-        .map_err(|e| MuseReadErr::Fatal(format!("Muse Noise 解密失败: {e}")))?;
+        .map_err(|e| MuseReadErr::Fatal(format!("Dekripsi Noise Muse gagal: {e}")))?;
       self.recv_nonce += 1;
       let Ok(nf) = pb_decode(&plain[..pn]) else {
         continue;
@@ -1066,10 +1066,10 @@ impl MuseNoiseConn {
     loop {
       let now = tokio::time::Instant::now();
       if now >= deadline {
-        return Err(format!("Muse Noise 请求 {path} 超时"));
+        return Err(format!("Permintaan Noise Muse {path} habis waktu"));
       }
       let ev = self.read_next_event(deadline - now).await.map_err(|e| match e {
-        MuseReadErr::Timeout => format!("Muse Noise 请求 {path} 超时"),
+        MuseReadErr::Timeout => format!("Permintaan Noise Muse {path} habis waktu"),
         MuseReadErr::Fatal(msg) => msg,
       })?;
       match ev {
@@ -1109,7 +1109,7 @@ impl MuseNoiseConn {
           reason,
         } => {
           if stream_id == target_sid {
-            return Err(format!("Muse Noise {path} 重置({code}): {reason}"));
+            return Err(format!("Noise Muse {path} direset ({code}): {reason}"));
           }
         }
       }
@@ -1184,12 +1184,12 @@ impl MuseNoiseConn {
 fn map_muse_decision_option(raw: &str) -> DirectApprovalOption {
   let clean = raw.trim().to_ascii_lowercase();
   let (label, wire_decision, destructive) = match clean.as_str() {
-    "allow" => ("允许", "allow".to_string(), false),
-    "allow_once" => ("允许一次", "allow_once".to_string(), false),
-    "allow_session" => ("本次任务允许", "allow_session".to_string(), false),
-    "allow_always" | "allow_always_scoped" => ("始终允许", "allow_always".to_string(), false),
-    "deny" => ("拒绝", "deny".to_string(), true),
-    "deny_always" => ("始终拒绝", "deny_always".to_string(), true),
+    "allow" => ("Izinkan", "allow".to_string(), false),
+    "allow_once" => ("Izinkan sekali", "allow_once".to_string(), false),
+    "allow_session" => ("Izinkan untuk tugas ini", "allow_session".to_string(), false),
+    "allow_always" | "allow_always_scoped" => ("Selalu izinkan", "allow_always".to_string(), false),
+    "deny" => ("Tolak", "deny".to_string(), true),
+    "deny_always" => ("Selalu tolak", "deny_always".to_string(), true),
     _ => (raw.trim(), clean.clone(), clean.contains("deny")),
   };
   DirectApprovalOption {
@@ -1222,7 +1222,7 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
     (Some(t), Some(d)) if t != d => format!("{t}：{d}"),
     (Some(t), _) => t.to_string(),
     (_, Some(d)) => d.to_string(),
-    _ => "Muse 请求授权确认".to_string(),
+    _ => "Muse meminta konfirmasi otorisasi".to_string(),
   };
 
   let mut options = Vec::new();
@@ -1344,7 +1344,7 @@ async fn upload_muse_attachments(
   for (idx, att) in attachments.iter().enumerate() {
     let raw_bytes = base64::engine::general_purpose::STANDARD
       .decode(att.data_base64.trim())
-      .map_err(|e| format!("解码附件「{}」失败: {e}", att.name))?;
+      .map_err(|e| format!("Gagal mendekode lampiran “{}”: {e}", att.name))?;
     let mime = if att.mime_type.trim().is_empty() {
       "application/octet-stream"
     } else {
@@ -1381,7 +1381,7 @@ async fn upload_muse_attachments(
         )
         .await?;
       if !(200..300).contains(&st) {
-        return Err(format!("Muse 写入空文件返回 HTTP {st}"));
+        return Err(format!("Penulisan file kosong Muse mengembalikan HTTP {st}"));
       }
     } else {
       for (c_idx, chunk) in raw_bytes.chunks(MUSE_FS_CHUNK_BYTES).enumerate() {
@@ -1404,7 +1404,7 @@ async fn upload_muse_attachments(
           )
           .await?;
         if !(200..300).contains(&st) {
-          return Err(format!("Muse 分片上传「{}」返回 HTTP {st}", att.name));
+          return Err(format!("Unggahan terpotong Muse “{}” mengembalikan HTTP {st}", att.name));
         }
       }
     }
@@ -1441,7 +1441,7 @@ async fn connect_muse_noise(
       url::Url::parse(DEFAULT_MUSE_NOISE_WS).unwrap()
     };
     let Some(ws_host) = ws_url.host_str().map(ToString::to_string) else {
-      last_ws_err = Some("Muse 网关地址缺少主机名".to_string());
+      last_ws_err = Some("Alamat gateway Muse tidak memiliki nama host".to_string());
       continue;
     };
     let ws_port = ws_url.port_or_known_default().unwrap_or(443);
@@ -1459,7 +1459,7 @@ async fn connect_muse_noise(
     let tcp_stream = match crate::proxy_bridge::connect_proxied_tcp(proxy_url, &ws_host, ws_port).await {
       Ok(s) => s,
       Err(e) => {
-        last_ws_err = Some(format!("Muse Noise 代理隧道建立失败: {e}"));
+        last_ws_err = Some(format!("Gagal membuat terowongan proksi Noise Muse: {e}"));
         continue;
       }
     };
@@ -1475,63 +1475,63 @@ async fn connect_muse_noise(
         break;
       }
       Ok(Err(e)) => {
-        last_ws_err = Some(format!("Muse Noise WS 连接失败: {e}"));
+        last_ws_err = Some(format!("Koneksi WS Noise Muse gagal: {e}"));
       }
       Err(_) => {
-        last_ws_err = Some("Muse Noise WS 连接超时".to_string());
+        last_ws_err = Some("Koneksi WS Noise Muse habis waktu".to_string());
       }
     }
   }
 
   let Some(mut ws) = connected_ws else {
     return ProtocolOutcome::FallbackWebView(
-      last_ws_err.unwrap_or_else(|| "Muse Noise WS 连接失败".to_string()),
+      last_ws_err.unwrap_or_else(|| "Koneksi WS Noise Muse gagal".to_string()),
     );
   };
 
   let builder = snow::Builder::new(NOISE_PATTERN.parse().unwrap());
   let keypair = match builder.generate_keypair() {
     Ok(kp) => kp,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise 密钥生成失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal membuat kunci Noise: {e}")),
   };
   let mut hs = match builder.local_private_key(&keypair.private).build_initiator() {
     Ok(h) => h,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise 初始化失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Inisialisasi Noise gagal: {e}")),
   };
 
   let mut buf = vec![0u8; 65535];
   let len1 = match hs.write_message(&[], &mut buf) {
     Ok(n) => n,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise Msg1 失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Msg1 Noise gagal: {e}")),
   };
   if ws.send(Message::Binary(buf[..len1].to_vec().into())).await.is_err() {
-    return ProtocolOutcome::FallbackWebView("Muse Noise Msg1 发送失败".to_string());
+    return ProtocolOutcome::FallbackWebView("Gagal mengirim Msg1 Noise Muse".to_string());
   }
 
   let msg2 = match tokio::time::timeout(Duration::from_secs(10), ws.next()).await {
     Ok(Some(Ok(Message::Binary(b)))) => b,
-    _ => return ProtocolOutcome::FallbackWebView("Muse Noise Msg2 读取失败".to_string()),
+    _ => return ProtocolOutcome::FallbackWebView("Gagal membaca Msg2 Noise Muse".to_string()),
   };
   let len2 = match hs.read_message(&msg2, &mut buf) {
     Ok(n) => n,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise Msg2 解密失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Dekripsi Msg2 Noise gagal: {e}")),
   };
   let payload2 = &buf[..len2];
   if payload2.windows(12).any(|w| w == b"confidential") {
-    return ProtocolOutcome::FallbackWebView("Muse CVM 机密实例需走网页端".to_string());
+    return ProtocolOutcome::FallbackWebView("Instans rahasia CVM Muse harus melalui sisi web".to_string());
   }
 
   let len3 = match hs.write_message(&[], &mut buf) {
     Ok(n) => n,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise Msg3 失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Msg3 Noise gagal: {e}")),
   };
   if ws.send(Message::Binary(buf[..len3].to_vec().into())).await.is_err() {
-    return ProtocolOutcome::FallbackWebView("Muse Noise Msg3 发送失败".to_string());
+    return ProtocolOutcome::FallbackWebView("Gagal mengirim Msg3 Noise Muse".to_string());
   }
 
   let transport = match hs.into_stateless_transport_mode() {
     Ok(t) => t,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise 切换传输态失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal beralih ke mode transport Noise: {e}")),
   };
 
   ProtocolOutcome::Ok(MuseNoiseConn {
@@ -2087,7 +2087,7 @@ async fn stream_muse_reply(
       thread_url: None,
     })
   } else {
-    ProtocolOutcome::FallbackWebView("Muse Noise 暂未收到完整回复，切换 WebView 兜底".to_string())
+    ProtocolOutcome::FallbackWebView("Noise Muse belum menerima balasan lengkap; beralih ke cadangan WebView".to_string())
   }
 }
 
@@ -2099,7 +2099,7 @@ pub async fn send_and_stream_reply(
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth("Cookie masuk Muse tidak ada".to_string());
   }
   let client = match build_protocol_http_client(proxy_url, 30) {
     Ok(c) => c,
@@ -2118,7 +2118,7 @@ pub async fn send_and_stream_reply(
     .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
     .await
   {
-    return ProtocolOutcome::FallbackWebView(format!("Muse chat.subscribe 发送失败: {e}"));
+    return ProtocolOutcome::FallbackWebView(format!("Gagal mengirim chat.subscribe Muse: {e}"));
   }
 
   let mut items = if attachments.is_empty() {
@@ -2145,7 +2145,7 @@ pub async fn send_and_stream_reply(
     .send_request_with_id(stream_sid, SERVICE_DAEMON, "POST", "/chat/stream", chat_body.as_bytes())
     .await
   {
-    return ProtocolOutcome::FallbackWebView(format!("Muse chat.stream 发送失败: {e}"));
+    return ProtocolOutcome::FallbackWebView(format!("Gagal mengirim chat.stream Muse: {e}"));
   }
 
   stream_muse_reply(&mut conn, &client, cookie_header, progress_tx, HashSet::new()).await
@@ -2161,11 +2161,11 @@ pub async fn resolve_approval_and_resume(
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth("Cookie masuk Muse tidak ada".to_string());
   }
   let clean_aid = approval_id.trim();
   if clean_aid.is_empty() {
-    return ProtocolOutcome::FallbackWebView("Muse 审批缺少 approval_id".to_string());
+    return ProtocolOutcome::FallbackWebView("Persetujuan Muse tidak memiliki approval_id".to_string());
   }
   if clean_aid.contains('/')
     || clean_aid.contains('?')
@@ -2173,7 +2173,7 @@ pub async fn resolve_approval_and_resume(
     || clean_aid.contains('\\')
     || clean_aid.contains("..")
   {
-    return ProtocolOutcome::FallbackWebView("Muse 审批 ID 格式无效".to_string());
+    return ProtocolOutcome::FallbackWebView("Format ID persetujuan Muse tidak valid".to_string());
   }
   let client = match build_protocol_http_client(proxy_url, 25) {
     Ok(c) => c,
@@ -2192,7 +2192,7 @@ pub async fn resolve_approval_and_resume(
     .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
     .await
   {
-    return ProtocolOutcome::FallbackWebView(format!("Muse chat.subscribe 发送失败: {e}"));
+    return ProtocolOutcome::FallbackWebView(format!("Gagal mengirim chat.subscribe Muse: {e}"));
   }
   conn.await_subscribe_ack(Duration::from_secs(2)).await;
 
@@ -2231,13 +2231,13 @@ pub async fn resolve_approval_and_resume(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 提交审批失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal mengirim persetujuan Muse: {e}")),
   };
   if status == 401 || status == 403 {
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    return ProtocolOutcome::NeedsAuth("Sesi Muse kedaluwarsa".to_string());
   }
   if !(200..300).contains(&status) {
-    return ProtocolOutcome::FallbackWebView(format!("Muse 审批提交返回 HTTP {status}: {resp_val}"));
+    return ProtocolOutcome::FallbackWebView(format!("Pengiriman persetujuan Muse mengembalikan HTTP {status}: {resp_val}"));
   }
 
   let mut ignored_ids = HashSet::new();
@@ -2279,12 +2279,12 @@ mod tests {
   fn parse_muse_subscription_rsc_extracts_usage_and_topup() {
     let rsc = "0:[\"$\",\"$L1\",null,{}]\n1:{\"subscription\":{\"subscriptionType\":\"PAID\",\"tier\":{\"name\":\"Plus\"},\"usage\":{\"state\":\"ACTIVE\",\"percentUsed\":42.4,\"quotaStatus\":\"NORMAL\"},\"topupBalance\":30,\"topupTotal\":100}}\n";
     let (qt, rem, detail) = parse_muse_subscription_response(rsc).expect("should parse rsc");
-    assert_eq!(qt.as_deref(), Some("已使用 42%"));
+    assert_eq!(qt.as_deref(), Some("Terpakai 42%"));
     assert_eq!(rem, Some(58));
     assert_eq!(detail.plan_label, "Plus");
     assert_eq!(detail.plan_used_percent, Some(42));
-    assert_eq!(detail.extra_label.as_deref(), Some("额外的使用额度"));
-    assert_eq!(detail.extra_value.as_deref(), Some("已使用 70%"));
+    assert_eq!(detail.extra_label.as_deref(), Some("Kuota penggunaan tambahan"));
+    assert_eq!(detail.extra_value.as_deref(), Some("Terpakai 70%"));
     assert_eq!(detail.extra_used_percent, Some(70));
     assert_eq!(
       extract_muse_sub_action_id_from_script("createServerReference)(\"40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63\",\"x\",\"fetchSubscriptionAction\")").as_deref(),
