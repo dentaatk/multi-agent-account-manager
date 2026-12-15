@@ -1,4 +1,6 @@
-# Diehao (Pengelola Akun Multi-Agen)
+# MusGosip — Tim Muse Ngobrol Bareng
+
+Versi jalur langsung ringan: daftar akun, kuota, dan chat grup antar akun AI tanpa WebView berat sebagai jalur utama.
 
 [![Komunitas LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-0064e0?style=flat-square)](https://linux.do/)
 
