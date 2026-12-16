@@ -11418,7 +11418,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const ta = document.querySelector<HTMLTextAreaElement>("#vpn-proton-config");
     const st = document.querySelector<HTMLElement>("#vpn-proton-status");
     if (ta && st) {
-      invoke<{active:boolean;config?:string}>("vpn_status").then((r)=>{ if(r.config) ta.value=r.config; st.textContent=r.active?"VPN nyala":"VPN mati"; }).catch(()=>{});
+      const cekVpn=()=>invoke<{active:boolean;verified?:boolean;config?:string;message?:string}>("vpn_status").then((r)=>{ if(r.config && !ta.value) ta.value=r.config; st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
       document.querySelector("#vpn-proton-on")?.addEventListener("click", async () => {
         st.textContent = "Menyalakan VPN...";
         try { const r = await invoke<{active:boolean;message?:string}>("vpn_start",{config:ta.value}); st.textContent = r.message ?? (r.active?"VPN nyala":"VPN mati"); }
