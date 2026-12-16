@@ -9519,6 +9519,7 @@ impl SessionManager {
             media,
             pending_approval: None,
             remote_id: Some(m.id),
+            stage_input: None,
           });
           dirty = true;
         }
@@ -11902,6 +11903,7 @@ impl SessionManager {
         media: user_media,
         pending_approval: None,
         remote_id: None,
+        stage_input: None,
       };
       let assistant_id = Uuid::new_v4().hyphenated().to_string();
       let assistant_msg = GroupChatMessage {
@@ -11920,6 +11922,7 @@ impl SessionManager {
         media: Vec::new(),
         pending_approval: None,
         remote_id: None,
+        stage_input: None,
       };
 
       let pos = locked
@@ -21494,6 +21497,21 @@ impl SessionManager {
           return Err("Tidak ada anggota tersedia yang dapat menerima pesan (periksa status masuk atau konfigurasi anggota)".to_string());
         }
 
+        if locked.store.group_chats[g_idx].workflow_mode == GroupWorkflowMode::Team
+          && locked.store.group_chats[g_idx].messages.iter().any(|m| {
+            matches!(
+              m.status,
+              GroupReplyStatus::Queued
+                | GroupReplyStatus::Sending
+                | GroupReplyStatus::Streaming
+            )
+          })
+        {
+          return Err(
+            "Mode Tim masih berjalan. Tunggu ketua selesai merangkum, baru kirim tugas berikutnya."
+              .to_string(),
+          );
+        }
         let ts = now_ms();
         let target_accounts = Self::resolve_group_dispatch_targets_locked(
           &mut locked,
@@ -21506,6 +21524,12 @@ impl SessionManager {
         )?;
 
         let workflow_mode = locked.store.group_chats[g_idx].workflow_mode;
+        if workflow_mode == GroupWorkflowMode::Team && target_accounts.len() < 2 {
+          return Err(
+            "Mode Tim butuh minimal 2 anggota: 1 ketua + 1 anggota. Pilih anggota lain dulu."
+              .to_string(),
+          );
+        }
         let user_id = Uuid::new_v4().hyphenated().to_string();
         let target_keys: Vec<AccountKey> =
           target_accounts.iter().map(|(k, _, _)| k.clone()).collect();
@@ -21525,12 +21549,24 @@ impl SessionManager {
           media: Vec::new(),
           pending_approval: None,
           remote_id: None,
+          stage_input: None,
         });
 
         let total_targets = target_accounts.len();
-        let mut jobs = Vec::with_capacity(total_targets);
+        let team_leader = if workflow_mode == GroupWorkflowMode::Team {
+          target_accounts.first().cloned()
+        } else {
+          None
+        };
+        let mut jobs = Vec::with_capacity(total_targets + 1);
         for (offset, (member_key, alias, auto_ch)) in target_accounts.into_iter().enumerate() {
-          let stage_label = if workflow_mode == GroupWorkflowMode::Review && total_targets >= 2 {
+          let stage_label = if workflow_mode == GroupWorkflowMode::Team {
+            if offset == 0 {
+              Some("Ketua: bagi tugas".to_string())
+            } else {
+              Some(format!("Subtask {offset}"))
+            }
+          } else if workflow_mode == GroupWorkflowMode::Review && total_targets >= 2 {
             if offset == 0 {
               Some("Draf awal".to_string())
             } else if offset + 1 == total_targets && total_targets >= 3 {
@@ -21558,14 +21594,52 @@ impl SessionManager {
             media: Vec::new(),
             pending_approval: None,
             remote_id: None,
+            stage_input: None,
           });
           jobs.push((offset, member_key, reply_msg_id, stage_label, auto_ch));
+        }
+
+        if let Some((leader_key, leader_alias, leader_auto)) = team_leader {
+          let stage_label = Some("Ketua: rangkuman akhir".to_string());
+          let reply_msg_id = Uuid::new_v4().hyphenated().to_string();
+          locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
+            id: reply_msg_id.clone(),
+            role: "assistant".to_string(),
+            sender: Some(leader_key.clone()),
+            sender_name: leader_alias,
+            content: String::new(),
+            created_at_ms: ts + (total_targets as u64) + 1,
+            status: GroupReplyStatus::Queued,
+            targets: Vec::new(),
+            error: None,
+            stage_label: stage_label.clone(),
+            hop_depth: 0,
+            auto_routed_channel: leader_auto.as_ref().map(|p| p.as_str().to_string()),
+            media: Vec::new(),
+            pending_approval: None,
+            remote_id: None,
+            stage_input: None,
+          });
+          jobs.push((total_targets, leader_key, reply_msg_id, stage_label, leader_auto));
         }
 
         let msgs = &mut locked.store.group_chats[g_idx].messages;
         if msgs.len() > 120 {
           let excess = msgs.len() - 120;
-          msgs.drain(..excess);
+          // Jangan buang ronde yang masih berjalan (termasuk pesan user-nya).
+          let removable = msgs
+            .iter()
+            .position(|m| {
+              matches!(
+                m.status,
+                GroupReplyStatus::Queued
+                  | GroupReplyStatus::Sending
+                  | GroupReplyStatus::Streaming
+              )
+            })
+            .map(|pos| pos.saturating_sub(1))
+            .unwrap_or(msgs.len());
+          msgs.drain(..excess.min(removable));
         }
 
         save_store_atomic(&locked.store_path, &locked.store)?;
@@ -21580,6 +21654,18 @@ impl SessionManager {
       self.emit_snapshot(app, &snap);
 
       match workflow_mode {
+        GroupWorkflowMode::Team if dispatch_jobs.len() >= 3 => {
+          let mgr = Arc::clone(self);
+          let app_handle = app.clone();
+          let gid = group_id.clone();
+          let uid = user_msg_id.clone();
+          let raw_content = trimmed.clone();
+          tauri::async_runtime::spawn(async move {
+            mgr
+              .run_group_team_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs)
+              .await;
+          });
+        }
         GroupWorkflowMode::Review if dispatch_jobs.len() >= 2 => {
           let mgr = Arc::clone(self);
           let app_handle = app.clone();
@@ -21803,7 +21889,7 @@ impl SessionManager {
     group_id: String,
     msg_id: String,
   ) -> Result<ManagerSnapshot, String> {
-      let (snap, member_key, user_msg_id, raw_content, stage_label, hop_depth, auto_ch) = {
+      let (snap, member_key, user_msg_id, raw_content, stage_instruction, hop_depth, auto_ch) = {
         let mut locked = self.inner.lock().await;
         if !locked.conflicts.is_empty() {
           return Err("Ada konflik kepemilikan UUID. Tangani konflik dulu sebelum mencoba lagi.".to_string());
@@ -21832,6 +21918,20 @@ impl SessionManager {
           .clone()
           .ok_or_else(|| "Anggota yang sesuai dengan pesan ini tidak ditemukan".to_string())?;
         let stage_label = target_msg.stage_label.clone();
+        let stage_input = target_msg.stage_input.clone();
+        if locked.store.group_chats[g_idx].messages.iter().any(|m| {
+          m.id != msg_id
+            && matches!(
+              m.status,
+              GroupReplyStatus::Queued
+                | GroupReplyStatus::Sending
+                | GroupReplyStatus::Streaming
+            )
+        }) {
+          return Err(
+            "Ronde ini masih berjalan. Tunggu selesai, baru coba lagi yang gagal.".to_string(),
+          );
+        }
         let hop_depth = target_msg.hop_depth;
         let auto_ch = target_msg
           .auto_routed_channel
@@ -21859,12 +21959,30 @@ impl SessionManager {
           return Err("Anggota ini saat ini belum masuk atau konfigurasinya tidak tersedia. Periksa status anggota dulu.".to_string());
         }
 
-        let (user_msg_id, raw_content) = locked.store.group_chats[g_idx].messages[..msg_idx]
+        let (user_msg_id, user_content) = locked.store.group_chats[g_idx].messages[..msg_idx]
           .iter()
           .rev()
           .find(|m| m.role == "user" && !m.content.trim().is_empty())
           .map(|m| (m.id.clone(), m.content.clone()))
           .ok_or_else(|| "Pesan pertanyaan asli yang sesuai tidak ditemukan. Kirim ulang.".to_string())?;
+        // Mode Tim: subtask tersimpan jadi tugas anggota (bukan tugas utuh);
+        // instruksi ketua/rangkuman tersimpan jadi instruksi tahap.
+        if matches!(stage_label.as_deref(), Some(label) if label.starts_with("Ketua: bagi tugas"))
+          || (matches!(stage_label.as_deref(), Some(label) if label.starts_with("Subtask") || label.starts_with("Ketua: rangkuman"))
+            && stage_input.is_none())
+        {
+          return Err(
+            "Tahap Mode Tim ini tidak bisa diulang sendiri. Kirim ulang tugasnya agar ketua membagi ulang."
+              .to_string(),
+          );
+        }
+        let (raw_content, stage_instruction) = match (stage_label.as_deref(), stage_input) {
+          (Some(label), Some(input)) if label.starts_with("Subtask") => {
+            (input, Some(Self::team_member_instruction()))
+          }
+          (Some(label), Some(input)) if label.starts_with("Ketua") => (user_content, Some(input)),
+          _ => (user_content, stage_label.clone()),
+        };
 
         let msg_mut = &mut locked.store.group_chats[g_idx].messages[msg_idx];
         let prev_status = msg_mut.status;
@@ -21884,7 +22002,7 @@ impl SessionManager {
           member_key,
           user_msg_id,
           raw_content,
-          stage_label,
+          stage_instruction,
           hop_depth,
           auto_ch,
         )
@@ -21905,7 +22023,7 @@ impl SessionManager {
             &mid,
             &user_msg_id,
             &raw_content,
-            stage_label.as_deref(),
+            stage_instruction.as_deref(),
             None,
             None,
             hop_depth,
@@ -22818,7 +22936,11 @@ impl SessionManager {
       .iter()
       .position(|m| m.id == msg_id)
       .unwrap_or(group.messages.len());
-    if group.workflow_mode == GroupWorkflowMode::Review && stage_clean.is_some() {
+    if matches!(
+      group.workflow_mode,
+      GroupWorkflowMode::Review | GroupWorkflowMode::Team
+    ) && stage_clean.is_some()
+    {
       if let Some(user_pos) = group.messages.iter().position(|m| m.id == user_msg_id) {
         cutoff = cutoff.min(user_pos);
       }
@@ -24482,6 +24604,384 @@ impl SessionManager {
       .collect()
   }
 
+  fn team_member_instruction() -> String {
+    "Kamu mengerjakan SATU subtask saja, yaitu tugas pada pesan ini. \
+     Kerjakan hanya bagian itu sampai tuntas, jangan mengerjakan bagian lain, \
+     jangan merangkum keseluruhan tugas, dan jangan menyebut akun atau anggota lain. \
+     Laporkan hasilmu saja, singkat tapi lengkap, dengan alasan atau bukti pendukung bila perlu."
+      .to_string()
+  }
+
+  async fn set_group_message_stage_input(
+    &self,
+    group_id: &str,
+    msg_id: &str,
+    input: &str,
+  ) {
+    let mut locked = self.inner.lock().await;
+    if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+      if let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) {
+        m.stage_input = Some(input.chars().take(20000).collect());
+        let _ = save_store_atomic(&locked.store_path, &locked.store);
+      }
+    }
+  }
+
+  /// Parse rencana ketua menjadi subtask per anggota (urutan = member_aliases).
+  /// Format utama: `SUBTASK 1 | Nama | tugas`. Juga menerima JSON dan
+  /// baris `Nama: tugas`. Anggota tanpa subtask = None (jujur, tidak dikarang).
+  fn parse_team_subtasks(plan: &str, member_aliases: &[String]) -> Vec<Option<String>> {
+    let norm = |s: &str| -> String {
+      s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+    };
+    let mut out: Vec<Option<String>> = vec![None; member_aliases.len()];
+    let mut unassigned: Vec<String> = Vec::new();
+    let mut assign = |out: &mut Vec<Option<String>>, name: &str, task: &str| {
+      let task = task.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+      if task.chars().count() < 3 {
+        return;
+      }
+      let nname = norm(name);
+      let idx = if nname.is_empty() {
+        None
+      } else {
+        member_aliases.iter().position(|a| {
+          let na = norm(a);
+          !na.is_empty() && (na == nname || na.contains(&nname) || nname.contains(&na))
+        })
+      };
+      match idx {
+        Some(i) if out[i].is_none() => out[i] = Some(task.to_string()),
+        _ => unassigned.push(task.to_string()),
+      }
+    };
+
+    // JSON: [{"member":"Nama","task":"..."}] atau {"Nama":"..."}
+    if let Some(start) = plan.find(|c| c == '[' || c == '{') {
+      let slice = &plan[start..];
+      if let Ok(v) = serde_json::from_str::<serde_json::Value>(slice.trim()) {
+        match &v {
+          serde_json::Value::Array(items) => {
+            for item in items {
+              let name = item
+                .get("member")
+                .or_else(|| item.get("name"))
+                .or_else(|| item.get("anggota"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+              let task = item
+                .get("task")
+                .or_else(|| item.get("subtask"))
+                .or_else(|| item.get("tugas"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+              assign(&mut out, name, task);
+            }
+          }
+          serde_json::Value::Object(map) => {
+            for (name, task) in map {
+              if let Some(task) = task.as_str() {
+                assign(&mut out, name, task);
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+    }
+
+    if out.iter().all(|x| x.is_none()) {
+      for raw_line in plan.lines() {
+        let line = raw_line
+          .trim()
+          .trim_start_matches(|c| c == '-' || c == '*' || c == '•')
+          .trim();
+        if line.is_empty() {
+          continue;
+        }
+        // SUBTASK 1 | Nama | tugas
+        if line.to_uppercase().starts_with("SUBTASK") {
+          let parts: Vec<&str> = line.splitn(3, '|').collect();
+          if parts.len() == 3 {
+            assign(&mut out, parts[1].trim(), parts[2]);
+            continue;
+          }
+          // SUBTASK Nama: tugas
+          if let Some(rest) = line[7..].trim_start_matches(|c: char| {
+            c.is_ascii_digit() || c == '.' || c == ')' || c == ' '
+          }).split_once(':') {
+            assign(&mut out, rest.0.trim(), rest.1);
+            continue;
+          }
+        }
+        // Nama: tugas / 1. Nama - tugas (hanya bila nama cocok anggota)
+        let stripped = line
+          .trim_start_matches(|c: char| c.is_ascii_digit())
+          .trim_start_matches(|c| c == '.' || c == ')' || c == ' ');
+        for sep in [": ", " - ", " — "] {
+          if let Some((name, task)) = stripped.split_once(sep) {
+            let nname = norm(name);
+            if member_aliases.iter().any(|a| {
+              let na = norm(a);
+              !na.is_empty() && (na == nname || nname.contains(&na))
+            }) {
+              assign(&mut out, name, task);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Tugas tanpa nama yang jumlahnya pas: bagi sesuai urutan anggota.
+    let missing: Vec<usize> = out
+      .iter()
+      .enumerate()
+      .filter(|(_, x)| x.is_none())
+      .map(|(i, _)| i)
+      .collect();
+    if !missing.is_empty() && unassigned.len() == missing.len() {
+      for (slot, task) in missing.into_iter().zip(unassigned) {
+        out[slot] = Some(task);
+      }
+    }
+    out
+  }
+
+  async fn run_group_team_pipeline(
+    self: Arc<Self>,
+    app: AppHandle,
+    group_id: String,
+    user_msg_id: String,
+    raw_user_content: String,
+    jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
+  ) {
+    if jobs.len() < 3 {
+      return;
+    }
+    let leader = jobs[0].clone();
+    let summary = jobs[jobs.len() - 1].clone();
+    let members: Vec<_> = jobs[1..jobs.len() - 1].to_vec();
+
+    let fail_rest = |mgr: Arc<Self>, app: AppHandle, gid: String, ids: Vec<String>, msg: String| async move {
+      for id in ids {
+        mgr
+          .update_group_message_state(
+            &app,
+            &gid,
+            &id,
+            GroupReplyStatus::Error,
+            None,
+            Some(Some(msg.clone())),
+            true,
+          )
+          .await;
+      }
+    };
+
+    // Nama + peran anggota untuk ketua.
+    let member_info: Vec<(String, String)> = {
+      let locked = self.inner.lock().await;
+      let group = locked.store.group_chats.iter().find(|g| g.id == group_id);
+      members
+        .iter()
+        .map(|(_, key, _, _, _)| {
+          let alias = Self::resolve_member_alias_locked(&locked, key)
+            .unwrap_or_else(|| key.uuid.chars().take(6).collect());
+          let role = group
+            .and_then(|g| g.member_roles.iter().find(|r| &r.member == key))
+            .map(|r| r.role.trim().to_string())
+            .unwrap_or_default();
+          (alias, role)
+        })
+        .collect()
+    };
+    let member_aliases: Vec<String> = member_info.iter().map(|(a, _)| a.clone()).collect();
+    let member_list = member_info
+      .iter()
+      .enumerate()
+      .map(|(i, (alias, role))| {
+        if role.is_empty() {
+          format!("{}. {}", i + 1, alias)
+        } else {
+          format!("{}. {} (peran: {})", i + 1, alias, role)
+        }
+      })
+      .collect::<Vec<_>>()
+      .join("\n");
+    let leader_instruction = format!(
+      "Kamu ketua tim. Tugas utamanya ada pada pesan ini. JANGAN kerjakan tugasnya sendiri. \
+       Bagilah tugas menjadi tepat {} subtask yang berbeda dan tidak tumpang tindih, \
+       satu subtask untuk tiap anggota berikut (sesuaikan dengan perannya bila ada):\n{}\n\n\
+       Balas HANYA dengan format persis ini, satu baris per anggota, tanpa pembuka, \
+       tanpa penutup, tanpa tanda @:\n{}",
+      members.len(),
+      member_list,
+      member_aliases
+        .iter()
+        .enumerate()
+        .map(|(i, a)| format!("SUBTASK {} | {} | <tugas spesifik untuk {}>", i + 1, a, a))
+        .collect::<Vec<_>>()
+        .join("\n")
+    );
+    self
+      .set_group_message_stage_input(&group_id, &leader.2, &leader_instruction)
+      .await;
+
+    // Failover dimatikan di Mode Tim: pengganti bisa merebut subtask orang lain.
+    let plan = self
+      .run_group_member_turn_with_failover(
+        &app,
+        &group_id,
+        &leader.1,
+        &leader.2,
+        &user_msg_id,
+        &raw_user_content,
+        Some(&leader_instruction),
+        None,
+        None,
+        0,
+        None,
+      )
+      .await;
+    let Some((_, plan_text)) = plan else {
+      let ids: Vec<String> = members
+        .iter()
+        .map(|j| j.2.clone())
+        .chain(std::iter::once(summary.2.clone()))
+        .collect();
+      fail_rest(
+        Arc::clone(&self),
+        app.clone(),
+        group_id.clone(),
+        ids,
+        "Ketua gagal membagi tugas. Kirim ulang tugasnya.".to_string(),
+      )
+      .await;
+      return;
+    };
+
+    let subtasks = Self::parse_team_subtasks(&plan_text, &member_aliases);
+
+    // Anggota jalan paralel, masing-masing HANYA menerima subtask-nya sendiri.
+    let mut handles = Vec::new();
+    for (i, job) in members.iter().enumerate() {
+      match &subtasks[i] {
+        None => {
+          self
+            .update_group_message_state(
+              &app,
+              &group_id,
+              &job.2,
+              GroupReplyStatus::Error,
+              None,
+              Some(Some(format!(
+                "Ketua tidak memberi subtask untuk {}. Kirim ulang tugasnya.",
+                member_aliases[i]
+              ))),
+              true,
+            )
+            .await;
+        }
+        Some(subtask) => {
+          self
+            .set_group_message_stage_input(&group_id, &job.2, subtask)
+            .await;
+          let mgr = Arc::clone(&self);
+          let app_h = app.clone();
+          let gid = group_id.clone();
+          let uid = user_msg_id.clone();
+          let key = job.1.clone();
+          let msg_id = job.2.clone();
+          let task_text = subtask.clone();
+          let alias = member_aliases[i].clone();
+          handles.push(tauri::async_runtime::spawn(async move {
+            let reply = mgr
+              .run_group_member_turn_with_failover(
+                &app_h,
+                &gid,
+                &key,
+                &msg_id,
+                &uid,
+                &task_text,
+                Some(&Self::team_member_instruction()),
+                None,
+                None,
+                0,
+                None,
+              )
+              .await;
+            (alias, task_text, reply.map(|(_, text)| text))
+          }));
+        }
+      }
+    }
+    let mut results: Vec<(String, String, Option<String>)> = Vec::new();
+    for handle in handles {
+      if let Ok(item) = handle.await {
+        results.push(item);
+      }
+    }
+    // Urutkan hasil sesuai urutan anggota.
+    results.sort_by_key(|(alias, _, _)| {
+      member_aliases.iter().position(|a| a == alias).unwrap_or(usize::MAX)
+    });
+
+    if results.iter().all(|(_, _, r)| r.is_none()) {
+      fail_rest(
+        Arc::clone(&self),
+        app.clone(),
+        group_id.clone(),
+        vec![summary.2.clone()],
+        "Semua subtask gagal, tidak ada yang bisa dirangkum.".to_string(),
+      )
+      .await;
+      return;
+    }
+
+    let results_text = results
+      .iter()
+      .map(|(alias, task, reply)| match reply {
+        Some(text) => format!(
+          "### Hasil {} — subtask: {}\n{}",
+          alias,
+          task,
+          text.trim().chars().take(4000).collect::<String>()
+        ),
+        None => format!("### {} — subtask: {}\n(GAGAL, tidak ada hasil)", alias, task),
+      })
+      .collect::<Vec<_>>()
+      .join("\n\n");
+    let summary_instruction = format!(
+      "Kamu ketua tim. Tugas utama ada pada pesan ini dan sudah dikerjakan anggota per subtask. \
+       Rangkum hasil berikut menjadi SATU jawaban akhir yang utuh dan siap dipakai: \
+       gabungkan, hilangkan pengulangan, selesaikan pertentangan antarhasil, dan jangan mengarang \
+       di luar hasil anggota. Bila ada subtask yang gagal atau kurang, sebutkan terus terang di akhir.\n\n{}",
+      results_text.chars().take(16000).collect::<String>()
+    );
+    self
+      .set_group_message_stage_input(&group_id, &summary.2, &summary_instruction)
+      .await;
+    let _ = self
+      .run_group_member_turn_with_failover(
+        &app,
+        &group_id,
+        &summary.1,
+        &summary.2,
+        &user_msg_id,
+        &raw_user_content,
+        Some(&summary_instruction),
+        None,
+        None,
+        0,
+        None,
+      )
+      .await;
+  }
+
   async fn run_group_review_pipeline(
     self: Arc<Self>,
     app: AppHandle,
@@ -24770,6 +25270,7 @@ impl SessionManager {
           media: Vec::new(),
           pending_approval: None,
           remote_id: None,
+          stage_input: None,
         });
         spawned.push((target_key, reply_msg_id, relay_prompt.clone(), next_visited.clone()));
       }
@@ -24910,6 +25411,29 @@ mod tests {
       .is_err());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn team_subtask_parser_assigns_each_member_only_their_own() {
+    let aliases = vec!["Budi".to_string(), "Sari".to_string(), "Agus".to_string()];
+    let plan = "SUBTASK 1 | Sari | Riset harga pasar\nSUBTASK 2 | Budi | Buat draf naskah\nSUBTASK 3 | Agus | Cek risiko dan jadwal";
+    let out = SessionManager::parse_team_subtasks(plan, &aliases);
+    assert_eq!(out[0].as_deref(), Some("Buat draf naskah"));
+    assert_eq!(out[1].as_deref(), Some("Riset harga pasar"));
+    assert_eq!(out[2].as_deref(), Some("Cek risiko dan jadwal"));
+
+    // JSON + anggota hilang = None, tidak dikarang.
+    let out = SessionManager::parse_team_subtasks(
+      "[{\"member\":\"Budi\",\"task\":\"Bagian A\"},{\"member\":\"Sari\",\"task\":\"Bagian B\"}]",
+      &aliases,
+    );
+    assert_eq!(out[0].as_deref(), Some("Bagian A"));
+    assert_eq!(out[1].as_deref(), Some("Bagian B"));
+    assert_eq!(out[2], None);
+
+    // Rencana kosong/asal: semua None.
+    let out = SessionManager::parse_team_subtasks("Siap, saya kerjakan semua.", &aliases);
+    assert!(out.iter().all(|x| x.is_none()));
   }
 
   #[test]
@@ -25144,6 +25668,7 @@ mod tests {
           media: Vec::new(),
           pending_approval: None,
           remote_id: None,
+          stage_input: None,
         },
         GroupChatMessage {
           id: "msg-u-1".to_string(),
@@ -25161,6 +25686,7 @@ mod tests {
           media: Vec::new(),
           pending_approval: None,
           remote_id: None,
+          stage_input: None,
         },
         GroupChatMessage {
           id: "msg-a-1".to_string(),
@@ -25178,6 +25704,7 @@ mod tests {
           media: Vec::new(),
           pending_approval: None,
           remote_id: None,
+          stage_input: None,
         },
         GroupChatMessage {
           id: "msg-a-2".to_string(),
@@ -25195,6 +25722,7 @@ mod tests {
           media: Vec::new(),
           pending_approval: None,
           remote_id: None,
+          stage_input: None,
         },
       ],
     };

@@ -396,6 +396,7 @@ pub enum GroupWorkflowMode {
   Parallel,
   Review,
   A2aRelay,
+  Team,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -519,6 +520,9 @@ pub struct GroupChatMessage {
   pub pending_approval: Option<DirectApprovalRequest>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub remote_id: Option<String>,
+  /// Input tahap tersimpan (subtask / instruksi ketua) agar coba lagi akurat.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub stage_input: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1548,6 +1552,12 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+          let stage_input = msg_obj
+            .get("stageInput")
+            .or_else(|| msg_obj.get("stage_input"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.chars().take(20000).collect::<String>())
+            .filter(|s| !s.trim().is_empty());
           let pending_approval = msg_obj
             .get("pendingApproval")
             .or_else(|| msg_obj.get("pending_approval"))
@@ -1575,6 +1585,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             media: Vec::new(),
             pending_approval,
             remote_id: None,
+            stage_input,
           });
         }
       }

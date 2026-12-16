@@ -2872,7 +2872,9 @@ function renderDesktopDetailDrawer(
         ? t("串行交叉评审")
         : group.workflowMode === "a2a_relay"
           ? t("接力协同 (A2A)")
-          : t("并行广播");
+          : group.workflowMode === "team"
+            ? t("团队协同")
+            : t("并行广播");
     return `
       <aside class="wx-detail-drawer">
         ${closeHeader}
@@ -4082,6 +4084,39 @@ async function setModal(next: ModalMode): Promise<void> {
 
 let navSwitchGen = 0;
 
+// Akun rute VPN tidak boleh jalan saat VPN mati (IP asli bocor diam-diam).
+async function vpnRouteBlocked(cmd: string, args: Record<string, unknown>): Promise<boolean> {
+  if (!snapshot || !isMobilePlatform(snapshot.platform)) return false;
+  let needsVpn = false;
+  if (cmd === "switch_account") {
+    needsVpn = snapshot.accounts.some(
+      (a) => a.providerId === args.providerId && a.uuid === args.uuid && a.routeMode === "vpn"
+    );
+  } else if (cmd === "send_group_message") {
+    const group = snapshot.groupChats.find((g) => g.id === args.groupId);
+    needsVpn = Boolean(
+      group?.members.some((m) =>
+        snapshot!.accounts.some(
+          (a) => a.providerId === m.providerId && a.uuid === m.uuid && a.routeMode === "vpn"
+        )
+      )
+    );
+  }
+  if (!needsVpn) return false;
+  try {
+    const r = await invoke<{ active: boolean }>("vpn_status");
+    if (r.active) return false;
+  } catch {
+    return false;
+  }
+  snapshot = {
+    ...snapshot,
+    notice: "VPN Proton mati. Nyalakan dulu di menu Saya, biar IP asli tidak bocor.",
+  };
+  render();
+  return true;
+}
+
 async function callCommand(
   cmd: string,
   args: Record<string, unknown> = {},
@@ -4090,6 +4125,7 @@ async function callCommand(
   const isNavCmd =
     cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
   const isGroupSendCmd = cmd === "send_group_message";
+  if (await vpnRouteBlocked(cmd, args)) return false;
   if (isNavCmd) {
     const myGen = ++navSwitchGen;
     saveScrollPosition();
@@ -4873,7 +4909,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <option value="proxy" ${accountModal.routeModeDraft !== "vpn" ? "selected" : ""}>Proxy</option>
               <option value="vpn" ${accountModal.routeModeDraft === "vpn" ? "selected" : ""}>VPN Proton</option>
             </select>
-            ${accountModal.routeModeDraft === "vpn" ? `<div class="modal-hint">Akun ini lewat VPN Proton saja, proxy dimatikan biar tidak dobel. Nyalakan VPN di menu Saya.</div>` : `
+            ${accountModal.routeModeDraft === "vpn" ? `<div class="modal-hint">Proxy mati untuk akun ini. VPN berlaku untuk seluruh MusGosip dan wajib nyala di menu Saya — kalau mati, akun ini tidak bisa dibuka.</div>` : `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
@@ -8379,7 +8415,9 @@ function formatComposerHintText(
       ? t(" · 评审流（初稿 → 评审 → 定稿）")
       : workflowMode === "a2a_relay"
         ? t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
-        : "";
+        : workflowMode === "team"
+          ? t(" · 团队模式（队长分工 → 成员执行 → 队长汇总）")
+          : "";
   if (inline.hasMention) {
     if (inline.isAll) {
       return t("检测到 @全体成员：将按排队限流向全员转发{0}", modeSuffix);
@@ -8390,6 +8428,9 @@ function formatComposerHintText(
         .filter((x): x is string => Boolean(x))
     );
     const extraAuto = selectedAutoChannels.filter((c) => !inlineCats.has(c.id));
+    if (workflowMode === "team" && inline.labels.length > 0) {
+      return t("检测到正文 @，团队队长：{0}", `@${inline.labels[0]}`);
+    }
     if (workflowMode === "review") {
       const reviewLabels = [
         ...inline.labels.map((l) => `@${l}`),
@@ -8418,6 +8459,9 @@ function formatComposerHintText(
     for (const ac of selectedAutoChannels) {
       parts.push(t("{0}(自动按额度选号)", ac.label));
     }
+    if (workflowMode === "team" && parts.length > 0) {
+      return t("团队队长：{0}", parts[0]);
+    }
     if (workflowMode === "review" && parts.length >= 2) {
       return t("评审流顺序：{0}", formatReviewStageChain(parts));
     }
@@ -8428,6 +8472,9 @@ function formatComposerHintText(
   }
   if (workflowMode === "a2a_relay") {
     return t("A2A 接力模式：成员回复正文包含 @成员 将自动触发下一跳（上限 {0} 跳）", maxRelayHops);
+  }
+  if (workflowMode === "team") {
+    return t("团队模式：第一位成员为队长，先拆分任务；其余成员只执行各自子任务，最后队长汇总。按顺序点选成员可指定队长");
   }
   return t("向全体成员发送（输入 @ 可点名，Enter 发送，Shift+Enter 换行）");
 }
@@ -8781,7 +8828,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               .map((m) => {
                 const selectedIdx = selectedTargets.findIndex((t) => sameAccountKey(t, m.key));
                 const activeTarget = selectedIdx >= 0;
-                const orderPrefix = workflowMode === "review" && activeTarget ? `${selectedIdx + 1}·` : "";
+                const orderPrefix = (workflowMode === "review" || workflowMode === "team") && activeTarget ? `${selectedIdx + 1}·` : "";
                 return `<button class="group-target-chip ${activeTarget ? "active" : ""}" data-group-target-provider="${escapeHtml(m.key.providerId)}" data-group-target-uuid="${escapeHtml(m.key.uuid)}" type="button">${orderPrefix}@${escapeHtml(m.alias)}</button>`;
               })
               .join("")}
@@ -8910,6 +8957,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
                 <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审")}</button>
                 <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("接力")}</button>
+                <button class="workflow-mode-btn ${workflowMode === "team" ? "active" : ""}" data-workflow-mode="team" type="button">${tHtml("团队")}</button>
               </div>
               ${
                 workflowMode === "a2a_relay"
@@ -8957,6 +9005,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
             <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审流")}</button>
             <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("A2A接力")}</button>
+            <button class="workflow-mode-btn ${workflowMode === "team" ? "active" : ""}" data-workflow-mode="team" type="button">${tHtml("团队")}</button>
           </div>
           ${workflowMode === "a2a_relay" ? `
             <div class="workflow-hops-group">
@@ -9002,7 +9051,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                         );
                         const activeTarget = selectedIdx >= 0;
                         const orderPrefix =
-                          workflowMode === "review" && activeTarget
+                          (workflowMode === "review" || workflowMode === "team") && activeTarget
                             ? `${selectedIdx + 1}·`
                             : "";
                         return `
