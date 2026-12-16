@@ -78,7 +78,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 class AccountWebActivity : AppCompatActivity() {
 
-    private lateinit var headerTitleView: TextView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var vpnBtn: Button
@@ -1230,13 +1229,13 @@ class AccountWebActivity : AppCompatActivity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setPadding(dp(4), dp(4), dp(4), dp(4))
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor(if (active) "#14532D" else "#1F2937"))
                     cornerRadius = dp(12).toFloat()
                     if (active) setStroke(dp(1), Color.parseColor("#4ADE80"))
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
                 isClickable = true
                 contentDescription = "Pindah ke " + acc.alias
                 setOnClickListener {
@@ -1247,7 +1246,7 @@ class AccountWebActivity : AppCompatActivity() {
                 text = acc.alias.trim().take(1).uppercase().ifEmpty { "?" }
                 setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#374151")) }
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
             })
             card.addView(TextView(this).apply {
                 text = acc.alias; setTextColor(Color.WHITE); textSize = 11f; maxLines = 1
@@ -1312,22 +1311,6 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        headerTitleView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            gravity = Gravity.CENTER
-            isClickable = true
-            setOnClickListener { if (popupWebView != null) destroyPopupWebView() else returnToAccountList() }
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10), 0, dp(10), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                0,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                1f,
-            )
-        }
-
         vpnBtn = Button(this).apply {
             textSize = 12f
             isAllCaps = false
@@ -1354,20 +1337,21 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        topBar.addView(backBtn)
-        topBar.addView(headerTitleView)
-        topBar.addView(vpnBtn)
-        topBar.addView(refreshBtn)
         accountCardsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), 0, dp(10), dp(8))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
         }
         val cardsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(accountCardsRow)
         }
+        topBar.addView(backBtn)
+        topBar.addView(cardsScroll)
+        topBar.addView(vpnBtn)
+        topBar.addView(refreshBtn)
         topBarWrap.addView(topBar)
-        topBarWrap.addView(cardsScroll)
 
         val contentFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1581,7 +1565,6 @@ class AccountWebActivity : AppCompatActivity() {
         closePopupBtn.text = AccountSessionLanguage.text("Tutup otorisasi", "Close")
         downloadOpenBtn.text = AccountSessionLanguage.text("Buka", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("Folder unduhan", "Downloads")
-        headerTitleView.text = AccountSessionLanguage.text("Memverifikasi sesi…", "Verifying session…")
         renderAccountCards(spec)
         loadingView.visibility = View.VISIBLE
 
@@ -2028,7 +2011,6 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         val wv = mainWebView ?: return
-        headerTitleView.text = "$title  ⌄"
         loadingView.visibility = View.GONE
         wv.visibility = View.VISIBLE
         wv.isFocusable = true
