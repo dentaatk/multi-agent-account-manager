@@ -6599,6 +6599,20 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
+    ${(() => {
+      const cards = state.accounts.filter((a) => providerMap.get(a.providerId)?.enabled);
+      if (!cards.length) return "";
+      return `<div class="mg-slide-cards" aria-label="Pindah akun">${cards.map((acc) => {
+        const prov = providerMap.get(acc.providerId)!;
+        const active = isSameKey(state.activeAccount, acc);
+        const av = resolveAccountAvatarUrl(acc);
+        return `<button type="button" class="mg-slide-card ${active ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
+          <span class="mg-slide-avatar">${av ? `<img src="${escapeHtml(av)}" alt="" draggable="false" />` : escapeHtml(computeAvatarText(acc))}</span>
+          <span class="mg-slide-name">${escapeHtml(acc.alias)}</span>
+          <span class="mg-slide-sub">${escapeHtml(prov.shortName)}${active ? " · AKTIF" : ""}</span>
+        </button>`;
+      }).join("")}</div>`;
+    })()}
     <div class="mobile-im-scroll">${bodyHtml}</div>
   `;
 }
