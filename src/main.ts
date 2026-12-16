@@ -48,6 +48,7 @@ type AccountDraft = {
   proxyViaRelayDraft?: boolean;
   proxyPoolIdDraft: string;
   proxyPoolNodeIdDraft: string;
+  routeModeDraft?: "proxy" | "vpn";
   timezoneDraft: string;
   cookieDraft?: string;
   cookieImporting?: boolean;
@@ -4854,6 +4855,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${title}</div>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
           ${supportsProxy ? `
+            <label class="modal-desc" for="modal-route-mode-select">Pilih rute (Proxy atau VPN Proton)</label>
+            <select id="modal-route-mode-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
+              <option value="proxy" ${accountModal.routeModeDraft !== "vpn" ? "selected" : ""}>Proxy</option>
+              <option value="vpn" ${accountModal.routeModeDraft === "vpn" ? "selected" : ""}>VPN Proton</option>
+            </select>
+            ${accountModal.routeModeDraft === "vpn" ? `<div class="modal-hint">Akun ini lewat VPN Proton saja, proxy dimatikan biar tidak dobel. Nyalakan VPN di menu Saya.</div>` : `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
@@ -4921,6 +4928,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     "<code>{short_uuid}</code>"
                   )
             }</div>
+            `}
           ` : ""}
           <label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
@@ -9232,7 +9240,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       proxyDraft: "",
       proxyViaRelayDraft: false,
       proxyPoolIdDraft: "",
-      proxyPoolNodeIdDraft: "",
+      proxyPoolNodeIdDraft: "", routeModeDraft: "proxy",
       timezoneDraft: "",
       cookieDraft: "",
     });
@@ -11911,7 +11919,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", routeModeDraft: "proxy", timezoneDraft: "", cookieDraft: "" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -12885,7 +12893,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           proxyDraft: acc.proxyUrl ?? "",
           proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
           proxyPoolIdDraft: acc.proxyPoolId ?? "",
-          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
+          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "", routeModeDraft: acc.routeMode === "vpn" ? "vpn" : "proxy",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
           lightweightChat: Boolean(acc.lightweightChat),
@@ -13054,6 +13062,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector<HTMLSelectElement>("#modal-route-mode-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    modal.routeModeDraft = (ev.currentTarget as HTMLSelectElement).value === "vpn" ? "vpn" : "proxy";
+    if (modal.routeModeDraft === "vpn") { modal.proxyDraft=""; modal.proxyPoolIdDraft=""; modal.proxyPoolNodeIdDraft=""; modal.proxyViaRelayDraft=false; }
+    modal.proxyTestResult = null; modal.error = undefined; render();
+  });
   document.querySelector<HTMLSelectElement>("#modal-proxy-pool-select")?.addEventListener("change", (ev) => {
     if (modal.kind !== "add" && modal.kind !== "rename") return;
     modal.proxyPoolIdDraft = (ev.currentTarget as HTMLSelectElement).value;
@@ -14001,11 +14015,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (currentModal.saving) return;
       const supportsProxy = supportsAccountProxy(state.platform);
       const alias = currentModal.draft.trim();
-      const proxyPoolId = supportsProxy ? currentModal.proxyPoolIdDraft.trim() : undefined;
+      const routeMode = supportsProxy ? (currentModal.routeModeDraft ?? "proxy") : undefined;
+      const proxyPoolId = supportsProxy && routeMode !== "vpn" ? currentModal.proxyPoolIdDraft.trim() : (supportsProxy ? "" : undefined);
       const proxyPoolNodeId =
         supportsProxy && proxyPoolId ? currentModal.proxyPoolNodeIdDraft.trim() : undefined;
       const proxyUrl =
-        supportsProxy && !proxyPoolId ? currentModal.proxyDraft.trim() : undefined;
+        supportsProxy && routeMode !== "vpn" && !proxyPoolId ? currentModal.proxyDraft.trim() : (supportsProxy ? "" : undefined);
       const timezone = currentModal.timezoneDraft.trim();
       currentModal.error = undefined;
       currentModal.saving = true;
@@ -14013,7 +14028,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       let saved = false;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
-        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        const proxyViaRelay = supportsProxy && routeMode !== "vpn" && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : (supportsProxy ? false : undefined);
         saved = currentModal.kind === "add"
           ? await callCommand("add_account", {
             providerId: currentModal.providerId,
@@ -14024,6 +14039,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: proxyPoolId || undefined,
             proxyPoolNodeId: proxyPoolNodeId || undefined,
             proxyViaRelay,
+            routeMode,
           })
           : await callCommand("rename_account", {
             providerId: currentModal.account.providerId,
@@ -14034,6 +14050,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: supportsProxy ? proxyPoolId ?? "" : undefined,
             proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
             proxyViaRelay,
+            routeMode,
           });
         if (
           saved &&

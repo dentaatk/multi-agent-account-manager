@@ -172,6 +172,7 @@ export interface AccountRecord {
   proxyViaRelay?: boolean;
   proxyPoolId?: string | null;
   proxyPoolNodeId?: string | null;
+  routeMode?: "proxy" | "vpn" | null;
   timezone: string | null;
   avatarUrl: string | null;
   quotaText: string | null;
