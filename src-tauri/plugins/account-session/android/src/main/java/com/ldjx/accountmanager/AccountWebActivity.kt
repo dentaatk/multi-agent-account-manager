@@ -6,10 +6,16 @@ import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.Context
 import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -78,9 +84,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 class AccountWebActivity : AppCompatActivity() {
 
-    private lateinit var backBtn: Button
+    private lateinit var backBtn: FrameLayout
     private lateinit var refreshBtn: Button
-    private lateinit var vpnBtn: Button
+    private lateinit var vpnBtn: FrameLayout
+    private lateinit var vpnGlobe: GlobeView
+    private lateinit var vpnLabel: TextView
     private lateinit var accountCardsRow: LinearLayout
     private var vpnPollRunnable: Runnable? = null
     private lateinit var closePopupBtn: Button
@@ -1175,11 +1183,18 @@ class AccountWebActivity : AppCompatActivity() {
     private fun updateVpnButton() {
         if (!::vpnBtn.isInitialized) return
         val on = ProtonVpn.realActive(this)
-        vpnBtn.text = if (on) "● VPN" else "○ VPN"
-        vpnBtn.setTextColor(if (on) Color.parseColor("#052E16") else Color.WHITE)
+        val bg = Color.parseColor(if (on) "#22C55E" else "#1F2937")
         vpnBtn.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (on) "#4ADE80" else "#1F2937"))
-            cornerRadius = dp(999).toFloat()
+            shape = GradientDrawable.OVAL
+            setColor(bg)
+            setStroke(dp(1), Color.parseColor(if (on) "#4ADE80" else "#374151"))
+        }
+        vpnGlobe.strokeColor = Color.parseColor(if (on) "#052E16" else "#9CA3AF")
+        vpnGlobe.invalidate()
+        vpnLabel.setTextColor(if (on) Color.parseColor("#052E16") else Color.WHITE)
+        vpnLabel.background = GradientDrawable().apply {
+            setColor(bg)
+            cornerRadius = dp(4).toFloat()
         }
         vpnBtn.contentDescription = if (on) "VPN nyala, ketuk untuk matikan" else "VPN mati, ketuk untuk nyalakan"
     }
@@ -1203,7 +1218,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun toggleVpnFromTopBar() {
         vpnBtn.isEnabled = false
-        vpnBtn.text = "VPN…"
+        vpnLabel.text = "…"
         Thread {
             val msg = try {
                 if (ProtonVpn.realActive(this)) ProtonVpn.stop(this)
@@ -1215,6 +1230,7 @@ class AccountWebActivity : AppCompatActivity() {
             } catch (t: Throwable) { t.message ?: "VPN gagal" }
             runOnUiThread {
                 vpnBtn.isEnabled = true
+                vpnLabel.text = "VPN"
                 updateVpnButton()
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
@@ -1295,13 +1311,16 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        backBtn = Button(this).apply {
-            textSize = 18f
-            isAllCaps = false
-            minWidth = 0; minimumWidth = 0
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { setColor(Color.parseColor("#1F2937")); cornerRadius = dp(999).toFloat() }
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+        backBtn = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1F2937"))
+                setStroke(dp(1), Color.parseColor("#374151"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            addView(ChevronView(this@AccountWebActivity), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             setOnClickListener {
                 if (popupWebView != null) {
                     destroyPopupWebView()
@@ -1311,11 +1330,21 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        vpnBtn = Button(this).apply {
-            textSize = 12f
-            isAllCaps = false
-            minWidth = 0; minimumWidth = 0
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+        vpnGlobe = GlobeView(this)
+        vpnLabel = TextView(this).apply {
+            text = "VPN"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(3), 0, dp(3), 0)
+            includeFontPadding = false
+        }
+        vpnBtn = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) }
+            addView(vpnGlobe, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+            addView(vpnLabel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
             setOnClickListener { toggleVpnFromTopBar() }
         }
         refreshBtn = Button(this).apply {
@@ -1323,8 +1352,13 @@ class AccountWebActivity : AppCompatActivity() {
             isAllCaps = false
             minWidth = 0; minimumWidth = 0
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { setColor(Color.parseColor("#1F2937")); cornerRadius = dp(999).toFloat() }
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1F2937"))
+                setStroke(dp(1), Color.parseColor("#374151"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(6) }
+            setPadding(0, 0, 0, 0)
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
@@ -1557,7 +1591,6 @@ class AccountWebActivity : AppCompatActivity() {
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
-        backBtn.text = "‹"
         backBtn.contentDescription = AccountSessionLanguage.text("Pindah akun", "Switch account")
         refreshBtn.text = "↻"
         refreshBtn.contentDescription = AccountSessionLanguage.text("Muat ulang", "Refresh")
@@ -3072,6 +3105,52 @@ class AccountWebActivity : AppCompatActivity() {
                 isError = false,
                 autoHide = true,
             )
+        }
+    }
+
+    private class ChevronView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val d = resources.displayMetrics.density
+            paint.strokeWidth = 2.4f * d
+            val cx = width / 2f
+            val cy = height / 2f
+            val path = Path().apply {
+                moveTo(cx + 3.5f * d, cy - 6f * d)
+                lineTo(cx - 3.5f * d, cy)
+                lineTo(cx + 3.5f * d, cy + 6f * d)
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private class GlobeView(context: Context) : View(context) {
+        var strokeColor: Int = Color.parseColor("#9CA3AF")
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val d = resources.displayMetrics.density
+            paint.color = strokeColor
+            paint.strokeWidth = 1.6f * d
+            val r = minOf(width, height) / 2f - 2f * d
+            val cx = width / 2f
+            val cy = height / 2f
+            canvas.drawCircle(cx, cy, r, paint)
+            canvas.drawOval(RectF(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r), paint)
+            canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+            val dy = r * 0.55f
+            val half = kotlin.math.sqrt((r * r - dy * dy).toDouble()).toFloat()
+            canvas.drawLine(cx - half, cy - dy, cx + half, cy - dy, paint)
+            canvas.drawLine(cx - half, cy + dy, cx + half, cy + dy, paint)
         }
     }
 }

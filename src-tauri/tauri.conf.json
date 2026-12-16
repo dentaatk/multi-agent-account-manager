@@ -34,7 +34,7 @@
     },
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 1001005
+      "versionCode": 1001006
     },
     "iOS": {
       "minimumSystemVersion": "16.0"
