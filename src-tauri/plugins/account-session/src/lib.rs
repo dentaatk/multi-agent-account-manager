@@ -489,3 +489,23 @@ pub async fn download_and_install_apk(
     .await
     .map_err(|e| e.to_string())
 }
+
+#[cfg(target_os = "android")]
+#[derive(Debug, Deserialize)]
+pub struct VpnResponse { pub active: bool, #[serde(default)] pub message: Option<String>, #[serde(default)] pub config: Option<String> }
+
+#[cfg(target_os = "android")]
+pub async fn vpn_start(app: &AppHandle, config: &str) -> Result<VpnResponse, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async("vpnStart", serde_json::json!({"config": config})).await.map_err(|e| e.to_string())
+}
+#[cfg(target_os = "android")]
+pub async fn vpn_stop(app: &AppHandle) -> Result<VpnResponse, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async("vpnStop", serde_json::json!({})).await.map_err(|e| e.to_string())
+}
+#[cfg(target_os = "android")]
+pub async fn vpn_status(app: &AppHandle) -> Result<VpnResponse, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async("vpnStatus", serde_json::json!({})).await.map_err(|e| e.to_string())
+}

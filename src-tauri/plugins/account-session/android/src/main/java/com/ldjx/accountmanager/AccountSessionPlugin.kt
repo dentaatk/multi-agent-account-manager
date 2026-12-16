@@ -145,6 +145,9 @@ class DownloadApkArgs {
     var userAgent: String = ""
 }
 
+@InvokeArg
+class VpnArgs { var config: String = "" }
+
 @TauriPlugin
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
@@ -152,6 +155,24 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Volatile
     private var lastDownloadedPath: String? = null
+
+    @Command
+    fun vpnStart(invoke: Invoke) {
+        val cfg = invoke.parseArgs(VpnArgs::class.java).config
+        thread { try { val msg = ProtonVpn.start(activity, cfg)
+            invoke.resolve(JSObject().apply { put("active", ProtonVpn.active); put("message", msg) })
+        } catch (t: Throwable) { invoke.reject(t.message ?: "VPN gagal nyala") } }
+    }
+    @Command
+    fun vpnStop(invoke: Invoke) {
+        thread { try { val msg = ProtonVpn.stop(activity)
+            invoke.resolve(JSObject().apply { put("active", false); put("message", msg) })
+        } catch (t: Throwable) { invoke.reject(t.message ?: "VPN gagal mati") } }
+    }
+    @Command
+    fun vpnStatus(invoke: Invoke) {
+        invoke.resolve(JSObject().apply { put("active", ProtonVpn.active); put("config", ProtonVpn.savedConfig(activity)) })
+    }
 
     @Command
     fun setUiLanguage(invoke: Invoke) {

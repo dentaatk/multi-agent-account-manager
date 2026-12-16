@@ -1601,6 +1601,34 @@ async fn reset_site_adapter_overrides(
   mgr.reset_site_adapter_overrides().await
 }
 
+#[derive(serde::Serialize)]
+struct VpnState { active: bool, message: Option<String>, config: Option<String> }
+
+#[tauri::command]
+async fn vpn_start(app: AppHandle, config: String) -> Result<VpnState, String> {
+  #[cfg(target_os = "android")]
+  { let r = platform::mobile::vpn_start(&app, &config).await?;
+    return Ok(VpnState { active: r.active, message: r.message, config: r.config }); }
+  #[cfg(not(target_os = "android"))]
+  { let _ = (app, config); Err("VPN hanya di Android".into()) }
+}
+#[tauri::command]
+async fn vpn_stop(app: AppHandle) -> Result<VpnState, String> {
+  #[cfg(target_os = "android")]
+  { let r = platform::mobile::vpn_stop(&app).await?;
+    return Ok(VpnState { active: r.active, message: r.message, config: r.config }); }
+  #[cfg(not(target_os = "android"))]
+  { let _ = app; Err("VPN hanya di Android".into()) }
+}
+#[tauri::command]
+async fn vpn_status(app: AppHandle) -> Result<VpnState, String> {
+  #[cfg(target_os = "android")]
+  { let r = platform::mobile::vpn_status(&app).await?;
+    return Ok(VpnState { active: r.active, message: r.message, config: r.config }); }
+  #[cfg(not(target_os = "android"))]
+  { let _ = app; Ok(VpnState { active: false, message: None, config: None }) }
+}
+
 #[tauri::command]
 async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
   updater::check_for_updates(&app).await
@@ -2009,6 +2037,9 @@ pub fn run() {
       get_site_adapters,
       save_site_adapter_overrides,
       reset_site_adapter_overrides,
+      vpn_start,
+      vpn_stop,
+      vpn_status,
       check_for_updates,
       download_and_install_update,
       get_community_qr,

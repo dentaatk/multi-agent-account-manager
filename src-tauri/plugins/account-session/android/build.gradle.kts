@@ -34,4 +34,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(project(":tauri-android"))
+    implementation("com.wireguard.android:tunnel:1.0.20230706")
 }

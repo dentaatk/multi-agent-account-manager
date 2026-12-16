@@ -6829,6 +6829,16 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           }
         </div>
 
+        <div class="me-section-title">VPN Proton</div>
+        <div class="me-section" style="padding:12px">
+          <div class="me-cell-sub" style="margin-bottom:8px">Tempel config WireGuard Proton. Nyala khusus MusGosip saja.</div>
+          <textarea id="vpn-proton-config" rows="5" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;..." style="width:100%;box-sizing:border-box"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="vpn-proton-on" class="wx-pill-btn primary" type="button">Nyalakan VPN</button>
+            <button id="vpn-proton-off" class="wx-pill-btn" type="button">Matikan</button>
+          </div>
+          <div id="vpn-proton-status" class="me-cell-sub" style="margin-top:8px"></div>
+        </div>
         <div class="me-section-title">${tHtml("偏好与系统")}</div>
         <div class="me-section">
           <button id="settings-btn" class="me-cell" type="button">
@@ -11382,6 +11392,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
   document.querySelector("#settings-open-proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
+  {
+    const ta = document.querySelector<HTMLTextAreaElement>("#vpn-proton-config");
+    const st = document.querySelector<HTMLElement>("#vpn-proton-status");
+    if (ta && st) {
+      invoke<{active:boolean;config?:string}>("vpn_status").then((r)=>{ if(r.config) ta.value=r.config; st.textContent=r.active?"VPN nyala":"VPN mati"; }).catch(()=>{});
+      document.querySelector("#vpn-proton-on")?.addEventListener("click", async () => {
+        st.textContent = "Menyalakan VPN...";
+        try { const r = await invoke<{active:boolean;message?:string}>("vpn_start",{config:ta.value}); st.textContent = r.message ?? (r.active?"VPN nyala":"VPN mati"); }
+        catch(e){ st.textContent = String(e); }
+      });
+      document.querySelector("#vpn-proton-off")?.addEventListener("click", async () => {
+        try { const r = await invoke<{message?:string}>("vpn_stop"); st.textContent = r.message ?? "VPN mati"; }
+        catch(e){ st.textContent = String(e); }
+      });
+    }
+  }
 
   if (modal.kind === "proxy-pool") {
     document.querySelector<HTMLInputElement>("#relay-enabled-checkbox")?.addEventListener("change", (ev) => {
