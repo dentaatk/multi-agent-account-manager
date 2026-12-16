@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
+import com.wireguard.config.BadConfigException
+import com.wireguard.android.backend.BackendException
 import java.io.BufferedReader
 import java.io.StringReader
 
@@ -56,17 +58,70 @@ object ProtonVpn {
         return text.lines().filterNot { it.trimStart().startsWith("#") }.joinToString("\n").trim()
     }
 
+    private fun redact(text: String): String =
+        text.replace(Regex("[A-Za-z0-9+/]{40,}={0,2}"), "[kunci disembunyikan]")
+            .replace(Regex("(?i)(PrivateKey|PresharedKey)\\s*=\\s*\\S+"), "$1 = [disembunyikan]")
+
+    /** Pesan error UTUH: kelas + sebab berantai + detail WireGuard, kunci tetap disembunyikan. */
+    fun fullError(t: Throwable): String {
+        val parts = mutableListOf<String>()
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 5) {
+            val detail = when (cur) {
+                is BadConfigException -> {
+                    val loc = cur.location?.name ?: "?"
+                    val txt = cur.text?.toString()?.takeIf { it.isNotBlank() && !loc.contains("KEY") }
+                    "config ${cur.section?.name}/$loc/${cur.reason?.name}" + (txt?.let { ": ${redact(it)}" } ?: "")
+                }
+                is BackendException -> "backend ${cur.reason?.name}" +
+                    (cur.format?.joinToString(", ") { redact(it.toString()) }?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+                else -> cur.message?.takeIf { it.isNotBlank() }?.let { redact(it) }
+            }
+            parts.add(cur.javaClass.simpleName + (detail?.let { " ($it)" } ?: ""))
+            cur = cur.cause?.takeIf { it !== cur }
+            depth++
+        }
+        return parts.joinToString(" <- ")
+    }
+
+    /** Cek config sebelum nyala: field kepotong/disamarkan ketahuan jelas, bukan error "du". */
+    fun validate(configText: String) {
+        fun field(name: String): String? =
+            Regex("(?im)^\\s*$name\\s*=\\s*(\\S+)").find(configText)?.groupValues?.get(1)
+        val keyRe = Regex("^[A-Za-z0-9+/]{43}=$")
+        val priv = field("PrivateKey")
+        if (priv == null) throw IllegalStateException("Config VPN tidak utuh: PrivateKey tidak ada. Tempel ulang config Proton yang utuh.")
+        if (priv.contains("*") || !keyRe.matches(priv))
+            throw IllegalStateException("PrivateKey config rusak/disamarkan (bukan kunci asli 44 karakter). Tempel config Proton asli yang utuh, jangan yang *****.")
+        val pub = field("PublicKey")
+        if (pub == null || pub.contains("*") || !keyRe.matches(pub))
+            throw IllegalStateException("PublicKey config rusak/kepotong. Tempel ulang config Proton yang utuh.")
+        if (field("Address") == null)
+            throw IllegalStateException("Config VPN tidak utuh: Address tidak ada. Tempel ulang config Proton yang utuh.")
+        if (field("AllowedIPs") == null)
+            throw IllegalStateException("Config VPN tidak utuh: AllowedIPs tidak ada. Tempel ulang config Proton yang utuh.")
+        val ep = field("Endpoint")
+            ?: throw IllegalStateException("Config VPN tidak utuh: Endpoint tidak ada. Tempel ulang config Proton yang utuh.")
+        val host = ep.substringBeforeLast(":", "")
+        val port = ep.substringAfterLast(":", "").toIntOrNull()
+        if (host.length < 4 || (!host.contains(".") && !host.contains(":")) || port == null || port !in 1..65535)
+            throw IllegalStateException("Endpoint config kepotong/rusak: $ep — harus host:port utuh. Tempel ulang config Proton yang utuh.")
+    }
+
     fun noteError(t: Throwable): String {
-        val raw = t.message?.trim().orEmpty()
+        val full = fullError(t)
         val msg = when {
-            raw.contains("PrivateKey", true) || raw.contains("private key", true) ->
-                "Config VPN rusak: PrivateKey tidak terbaca. Tempel ulang config Proton yang utuh."
-            raw.contains("endpoint", true) ->
-                "Config VPN rusak: Endpoint server tidak terbaca. Tempel ulang config Proton yang utuh."
-            raw.contains("permission", true) || raw.contains("prepare", true) ->
-                "Izin VPN belum diberikan. Tekan Nyalakan VPN lalu izinkan."
-            raw.isBlank() -> "VPN gagal nyala. Cek config Proton lalu coba lagi."
-            else -> "VPN gagal nyala: $raw"
+            t is IllegalStateException && !t.message.isNullOrBlank() &&
+                (t.message!!.contains("Config") || t.message!!.contains("PrivateKey") ||
+                 t.message!!.contains("PublicKey") || t.message!!.contains("Endpoint")) -> t.message!!
+            full.contains("INVALID_KEY", true) ->
+                "Config VPN rusak: kunci tidak terbaca. Tempel ulang config Proton asli yang utuh. Detail: $full"
+            full.contains("DNS_RESOLUTION", true) ->
+                "Server VPN tidak ketemu (DNS gagal). Cek internet/Endpoint config, atau buat config Proton baru. Detail: $full"
+            full.contains("VPN_NOT_AUTHORIZED", true) || full.contains("permission", true) ->
+                "Izin VPN belum diberikan. Tekan Nyalakan VPN lalu izinkan. Detail: $full"
+            else -> "VPN gagal nyala: $full"
         }
         lastMessage = msg
         return msg
@@ -75,8 +130,9 @@ object ProtonVpn {
     fun start(activity: Activity, rawConfig: String): String {
         val configText = normalize(rawConfig)
         if (!configText.contains("[Interface]") || !configText.contains("[Peer]")) {
-            throw IllegalStateException(noteError(IllegalArgumentException("Config VPN tidak utuh: harus ada [Interface] dan [Peer]. Tempel ulang config Proton.")))
+            throw IllegalStateException(noteError(IllegalStateException("Config VPN tidak utuh: harus ada [Interface] dan [Peer]. Tempel ulang config Proton.")))
         }
+        try { validate(configText) } catch (t: Throwable) { throw IllegalStateException(noteError(t), t) }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(activity, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -99,6 +155,7 @@ object ProtonVpn {
     fun startNow(activity: Activity, rawConfig: String): String {
       try {
         val configText = normalize(rawConfig)
+        validate(configText)
         val parsed = Config.parse(BufferedReader(StringReader(configText)))
         val src = parsed.getInterface()
         val ib = com.wireguard.config.Interface.Builder()
@@ -115,7 +172,14 @@ object ProtonVpn {
             be(activity).setState(tunnel, Tunnel.State.DOWN, null)
             Thread.sleep(400)
         }
-        be(activity).setState(tunnel, Tunnel.State.UP, config)
+        try {
+            be(activity).setState(tunnel, Tunnel.State.UP, config)
+        } catch (first: Throwable) {
+            // Tunnel lama nyangkut: matikan bersih, tunggu, coba sekali lagi.
+            try { be(activity).setState(tunnel, Tunnel.State.DOWN, null) } catch (_: Throwable) {}
+            Thread.sleep(800)
+            be(activity).setState(tunnel, Tunnel.State.UP, config)
+        }
         active = true
         activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
             .edit().putString("config", configText).apply()
