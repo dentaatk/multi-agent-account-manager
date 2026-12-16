@@ -68,7 +68,11 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
+    var accounts: Array<AccountCardArg> = emptyArray()
 }
+
+@InvokeArg
+class AccountCardArg { var providerId: String = ""; var uuid: String = ""; var alias: String = ""; var providerName: String = "" }
 
 @InvokeArg
 class UpdateTitleArgs {
@@ -265,6 +269,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
+                        accounts = args.accounts.map { AccountCardSpec(it.providerId, it.uuid, it.alias, it.providerName) },
                     )
 
                     val existing = AccountSessionCoordinator.beginSession(spec)

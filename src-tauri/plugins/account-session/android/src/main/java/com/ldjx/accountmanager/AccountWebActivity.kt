@@ -42,6 +42,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -81,6 +82,7 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var vpnBtn: Button
+    private lateinit var accountCardsRow: LinearLayout
     private var vpnPollRunnable: Runnable? = null
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
@@ -1220,6 +1222,46 @@ class AccountWebActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun renderAccountCards(spec: AndroidAccountSessionSpec) {
+        if (!::accountCardsRow.isInitialized) return
+        accountCardsRow.removeAllViews()
+        for (acc in spec.accounts) {
+            val active = acc.uuid == spec.uuid && acc.providerId == spec.providerId
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (active) "#14532D" else "#1F2937"))
+                    cornerRadius = dp(12).toFloat()
+                    if (active) setStroke(dp(1), Color.parseColor("#4ADE80"))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                isClickable = true
+                contentDescription = "Pindah ke " + acc.alias
+                setOnClickListener {
+                    if (!active) AccountSessionCoordinator.emitSwitchAccountRequested(acc.providerId, acc.uuid)
+                }
+            }
+            card.addView(TextView(this).apply {
+                text = acc.alias.trim().take(1).uppercase().ifEmpty { "?" }
+                setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#374151")) }
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            })
+            card.addView(TextView(this).apply {
+                text = acc.alias; setTextColor(Color.WHITE); textSize = 11f; maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER
+            })
+            card.addView(TextView(this).apply {
+                text = if (active) "AKTIF" else acc.providerName
+                setTextColor(Color.parseColor(if (active) "#4ADE80" else "#9CA3AF")); textSize = 9f; maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER
+            })
+            accountCardsRow.addView(card)
+        }
+    }
+
     private fun buildNativeHierarchy() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#F7F7F7"))
@@ -1237,6 +1279,11 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
+        val topBarWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#111827"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1311,6 +1358,16 @@ class AccountWebActivity : AppCompatActivity() {
         topBar.addView(headerTitleView)
         topBar.addView(vpnBtn)
         topBar.addView(refreshBtn)
+        accountCardsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(10), 0, dp(10), dp(8))
+        }
+        val cardsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(accountCardsRow)
+        }
+        topBarWrap.addView(topBar)
+        topBarWrap.addView(cardsScroll)
 
         val contentFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1337,7 +1394,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         contentFrame.addView(loadingView)
         contentFrame.addView(mainWebContainer)
-        column.addView(topBar)
+        column.addView(topBarWrap)
         column.addView(contentFrame)
 
         popupOverlayRoot = LinearLayout(this).apply {
@@ -1525,6 +1582,7 @@ class AccountWebActivity : AppCompatActivity() {
         downloadOpenBtn.text = AccountSessionLanguage.text("Buka", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("Folder unduhan", "Downloads")
         headerTitleView.text = AccountSessionLanguage.text("Memverifikasi sesi…", "Verifying session…")
+        renderAccountCards(spec)
         loadingView.visibility = View.VISIBLE
 
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {

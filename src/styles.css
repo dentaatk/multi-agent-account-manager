@@ -10247,11 +10247,3 @@ body.wx-col-resizing * {
 }
 
 /* Slide kartu akun kecil kayak MusClone */
-.mg-slide-cards{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 12px 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.mg-slide-cards::-webkit-scrollbar{display:none}
-.mg-slide-card{scroll-snap-align:start;flex:0 0 104px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px 8px;border-radius:14px;border:1px solid var(--border,#2a2f3a);background:var(--surface,#171b24);color:inherit;cursor:pointer}
-.mg-slide-card.active{border-color:#4ade80;box-shadow:0 0 0 1px #4ade80 inset}
-.mg-slide-avatar{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#1f2937;color:#fff;font-weight:700;font-size:14px}
-.mg-slide-avatar img{width:100%;height:100%;object-fit:cover}
-.mg-slide-name{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
-.mg-slide-sub{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;opacity:.65}

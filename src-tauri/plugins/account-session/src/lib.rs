@@ -16,6 +16,16 @@ pub struct MobileSessionBridge<R: Runtime>(pub PluginHandle<R>);
 #[cfg(mobile)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MobileAccountCard {
+  pub provider_id: String,
+  pub uuid: String,
+  pub alias: String,
+  pub provider_name: String,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenMobileAccountPayload {
   pub provider_id: String,
   pub provider_name: String,
@@ -30,6 +40,7 @@ pub struct OpenMobileAccountPayload {
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
+  pub accounts: Vec<MobileAccountCard>,
 }
 
 #[cfg(mobile)]
@@ -104,6 +115,11 @@ pub enum MobileSessionEvent {
     #[serde(default)]
     percent: Option<u8>,
     message: String,
+  },
+  #[serde(rename_all = "camelCase")]
+  SwitchAccountRequested {
+    provider_id: String,
+    uuid: String,
   },
   #[serde(rename_all = "camelCase")]
   SessionLoggedOut {

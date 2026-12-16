@@ -10651,6 +10651,15 @@ impl SessionManager {
         switch_seq: expected_seq,
         view_instance_id,
         is_cold_start: false,
+        accounts: {
+          let locked = self.inner.lock().await;
+          locked.store.accounts.iter().map(|a| crate::platform::mobile::MobileAccountCard {
+            provider_id: a.provider_id.as_str().to_string(),
+            uuid: a.uuid.clone(),
+            alias: a.alias.clone(),
+            provider_name: resolve_provider(&a.provider_id).map(|sp| sp.info.short_name).unwrap_or_default(),
+          }).collect()
+        },
       };
       if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
         let mut locked = self.inner.lock().await;
@@ -18496,6 +18505,15 @@ impl SessionManager {
       switch_seq: expected_seq,
       view_instance_id,
       is_cold_start,
+      accounts: {
+          let locked = self.inner.lock().await;
+          locked.store.accounts.iter().map(|a| crate::platform::mobile::MobileAccountCard {
+            provider_id: a.provider_id.as_str().to_string(),
+            uuid: a.uuid.clone(),
+            alias: a.alias.clone(),
+            provider_name: resolve_provider(&a.provider_id).map(|sp| sp.info.short_name).unwrap_or_default(),
+          }).collect()
+        },
     };
 
     if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
@@ -18962,6 +18980,11 @@ impl SessionManager {
             message,
           },
         );
+      }
+      MobileSessionEvent::SwitchAccountRequested { provider_id, uuid } => {
+        if let (Some(pid), Some(norm_uuid)) = (ProviderId::parse(&provider_id), normalize_uuid(&uuid)) {
+          let _ = self.switch_account_internal(app, AccountKey { provider_id: pid, uuid: norm_uuid }, false).await;
+        }
       }
       MobileSessionEvent::SessionLoggedOut {
         provider_id,
