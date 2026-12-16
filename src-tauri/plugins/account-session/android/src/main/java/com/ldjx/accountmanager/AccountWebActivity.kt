@@ -45,6 +45,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -79,6 +80,8 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var headerTitleView: TextView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
+    private lateinit var vpnBtn: Button
+    private var vpnPollRunnable: Runnable? = null
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
     private lateinit var loadingView: ProgressBar
@@ -1079,7 +1082,7 @@ class AccountWebActivity : AppCompatActivity() {
         AccountSessionCoordinator.attachActivity(this)
         buildNativeHierarchy()
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
+            isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = true
         }
 
@@ -1130,12 +1133,14 @@ class AccountWebActivity : AppCompatActivity() {
         if (proxyRaw.isNotEmpty() && !proxyOverrideApplied) {
             applyAndroidProxyIfNeeded(proxyRaw) {}
         }
+        startVpnPoll()
         mainWebView?.onResume()
         popupWebView?.onResume()
         if (mainInputEnabled) currentSpec?.let(::startIdentityProbeLoop)
     }
 
     override fun onPause() {
+        stopVpnPoll()
         stopIdentityProbeLoop()
         mainWebView?.onPause()
         popupWebView?.onPause()
@@ -1143,6 +1148,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopVpnPoll()
         val spec = currentSpec
         cancelDownloadBannerTimer()
         cancelPendingWebPermissionRequest()
@@ -1162,6 +1168,56 @@ class AccountWebActivity : AppCompatActivity() {
             value.toFloat(),
             resources.displayMetrics,
         ).toInt()
+    }
+
+
+    private fun updateVpnButton() {
+        if (!::vpnBtn.isInitialized) return
+        val on = ProtonVpn.realActive(this)
+        vpnBtn.text = if (on) "● VPN" else "○ VPN"
+        vpnBtn.setTextColor(if (on) Color.parseColor("#052E16") else Color.WHITE)
+        vpnBtn.background = GradientDrawable().apply {
+            setColor(Color.parseColor(if (on) "#4ADE80" else "#1F2937"))
+            cornerRadius = dp(999).toFloat()
+        }
+        vpnBtn.contentDescription = if (on) "VPN nyala, ketuk untuk matikan" else "VPN mati, ketuk untuk nyalakan"
+    }
+
+    private fun startVpnPoll() {
+        stopVpnPoll()
+        val task = object : Runnable {
+            override fun run() {
+                updateVpnButton()
+                uiHandler.postDelayed(this, 2000L)
+            }
+        }
+        vpnPollRunnable = task
+        uiHandler.post(task)
+    }
+
+    private fun stopVpnPoll() {
+        vpnPollRunnable?.let { uiHandler.removeCallbacks(it) }
+        vpnPollRunnable = null
+    }
+
+    private fun toggleVpnFromTopBar() {
+        vpnBtn.isEnabled = false
+        vpnBtn.text = "VPN…"
+        Thread {
+            val msg = try {
+                if (ProtonVpn.realActive(this)) ProtonVpn.stop(this)
+                else {
+                    val cfg = ProtonVpn.savedConfig(this)
+                    if (cfg.isBlank()) "Isi config VPN dulu di menu Saya."
+                    else ProtonVpn.start(this, cfg)
+                }
+            } catch (t: Throwable) { t.message ?: "VPN gagal" }
+            runOnUiThread {
+                vpnBtn.isEnabled = true
+                updateVpnButton()
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     private fun buildNativeHierarchy() {
@@ -1184,7 +1240,7 @@ class AccountWebActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#EDEDED"))
+            setBackgroundColor(Color.parseColor("#111827"))
             setPadding(dp(10), dp(6), dp(12), dp(6))
             minimumHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(
@@ -1194,8 +1250,12 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         backBtn = Button(this).apply {
-            textSize = 13f
+            textSize = 18f
             isAllCaps = false
+            minWidth = 0; minimumWidth = 0
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1F2937")); cornerRadius = dp(999).toFloat() }
+            setPadding(dp(12), dp(4), dp(12), dp(4))
             setOnClickListener {
                 if (popupWebView != null) {
                     destroyPopupWebView()
@@ -1206,8 +1266,11 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         headerTitleView = TextView(this).apply {
-            setTextColor(Color.parseColor("#191919"))
+            setTextColor(Color.WHITE)
             textSize = 15f
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener { if (popupWebView != null) destroyPopupWebView() else returnToAccountList() }
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(10), 0, dp(10), 0)
@@ -1218,9 +1281,20 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        refreshBtn = Button(this).apply {
-            textSize = 13f
+        vpnBtn = Button(this).apply {
+            textSize = 12f
             isAllCaps = false
+            minWidth = 0; minimumWidth = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setOnClickListener { toggleVpnFromTopBar() }
+        }
+        refreshBtn = Button(this).apply {
+            textSize = 16f
+            isAllCaps = false
+            minWidth = 0; minimumWidth = 0
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#1F2937")); cornerRadius = dp(999).toFloat() }
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
@@ -1235,6 +1309,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         topBar.addView(backBtn)
         topBar.addView(headerTitleView)
+        topBar.addView(vpnBtn)
         topBar.addView(refreshBtn)
 
         val contentFrame = FrameLayout(this).apply {
@@ -1441,8 +1516,11 @@ class AccountWebActivity : AppCompatActivity() {
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
-        backBtn.text = AccountSessionLanguage.text("← Akun", "← Accounts")
-        refreshBtn.text = AccountSessionLanguage.text("Muat ulang", "Refresh")
+        backBtn.text = "‹"
+        backBtn.contentDescription = AccountSessionLanguage.text("Pindah akun", "Switch account")
+        refreshBtn.text = "↻"
+        refreshBtn.contentDescription = AccountSessionLanguage.text("Muat ulang", "Refresh")
+        updateVpnButton()
         closePopupBtn.text = AccountSessionLanguage.text("Tutup otorisasi", "Close")
         downloadOpenBtn.text = AccountSessionLanguage.text("Buka", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("Folder unduhan", "Downloads")
@@ -1892,7 +1970,7 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         val wv = mainWebView ?: return
-        headerTitleView.text = title
+        headerTitleView.text = "$title  ⌄"
         loadingView.visibility = View.GONE
         wv.visibility = View.VISIBLE
         wv.isFocusable = true

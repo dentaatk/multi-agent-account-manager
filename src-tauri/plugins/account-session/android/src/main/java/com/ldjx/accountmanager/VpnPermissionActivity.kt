@@ -23,7 +23,8 @@ class VpnPermissionActivity : Activity() {
         if (requestCode == 1001 && resultCode == RESULT_OK) {
             startVpn()
         } else {
-            Toast.makeText(this, "Izin VPN ditolak", Toast.LENGTH_LONG).show()
+            ProtonVpn.lastMessage = "Izin VPN ditolak. Tekan Nyalakan VPN lalu izinkan."
+            Toast.makeText(this, ProtonVpn.lastMessage, Toast.LENGTH_LONG).show()
             finish()
         }
     }

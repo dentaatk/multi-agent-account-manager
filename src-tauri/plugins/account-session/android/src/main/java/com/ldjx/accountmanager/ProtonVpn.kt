@@ -26,6 +26,7 @@ object ProtonVpn {
     // Status asli dari callback WireGuard, bukan bendera manual.
     @Volatile var active = false
     @Volatile var verified = false // true hanya kalau server sudah membalas (rx > 0)
+    @Volatile var lastMessage: String? = null // error/izin terakhir, jangan ketimpa polling jadi "mati"
 
     private val tunnel = object : Tunnel {
         override fun getName() = "musgosip-proton"
@@ -40,15 +41,42 @@ object ProtonVpn {
 
     /** Keadaan tunnel menurut backend WireGuard sendiri. */
     fun realActive(ctx: Context): Boolean =
-        backend?.getState(tunnel) == Tunnel.State.UP
+        try { be(ctx).getState(tunnel) == Tunnel.State.UP } catch (_: Throwable) { active }
 
     fun rxBytes(ctx: Context): Long =
-        try { backend?.getStatistics(tunnel)?.totalRx() ?: 0L } catch (_: Throwable) { 0L }
+        try { be(ctx).getStatistics(tunnel).totalRx() } catch (_: Throwable) { 0L }
 
     fun txBytes(ctx: Context): Long =
-        try { backend?.getStatistics(tunnel)?.totalTx() ?: 0L } catch (_: Throwable) { 0L }
+        try { be(ctx).getStatistics(tunnel).totalTx() } catch (_: Throwable) { 0L }
 
-    fun start(activity: Activity, configText: String): String {
+    /** Config lama Proton: buang BOM/komentar, betulkan [Interface] yang kepotong. */
+    fun normalize(configText: String): String {
+        var text = configText.replace("\uFEFF", "").replace("\r\n", "\n").trim()
+        if (text.startsWith("Interface]")) text = "[$text"
+        return text.lines().filterNot { it.trimStart().startsWith("#") }.joinToString("\n").trim()
+    }
+
+    fun noteError(t: Throwable): String {
+        val raw = t.message?.trim().orEmpty()
+        val msg = when {
+            raw.contains("PrivateKey", true) || raw.contains("private key", true) ->
+                "Config VPN rusak: PrivateKey tidak terbaca. Tempel ulang config Proton yang utuh."
+            raw.contains("endpoint", true) ->
+                "Config VPN rusak: Endpoint server tidak terbaca. Tempel ulang config Proton yang utuh."
+            raw.contains("permission", true) || raw.contains("prepare", true) ->
+                "Izin VPN belum diberikan. Tekan Nyalakan VPN lalu izinkan."
+            raw.isBlank() -> "VPN gagal nyala. Cek config Proton lalu coba lagi."
+            else -> "VPN gagal nyala: $raw"
+        }
+        lastMessage = msg
+        return msg
+    }
+
+    fun start(activity: Activity, rawConfig: String): String {
+        val configText = normalize(rawConfig)
+        if (!configText.contains("[Interface]") || !configText.contains("[Peer]")) {
+            throw IllegalStateException(noteError(IllegalArgumentException("Config VPN tidak utuh: harus ada [Interface] dan [Peer]. Tempel ulang config Proton.")))
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(activity, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -62,13 +90,16 @@ object ProtonVpn {
             activity.runOnUiThread {
                 activity.startActivity(Intent(activity, VpnPermissionActivity::class.java))
             }
-            return "Izinkan VPN di layar yang muncul"
+            lastMessage = "Izinkan VPN di layar yang muncul, lalu tunggu sebentar."
+            return lastMessage!!
         }
         return startNow(activity, configText)
     }
 
-    fun startNow(activity: Activity, configText: String): String {
-        val parsed = Config.parse(BufferedReader(StringReader(configText.trim())))
+    fun startNow(activity: Activity, rawConfig: String): String {
+      try {
+        val configText = normalize(rawConfig)
+        val parsed = Config.parse(BufferedReader(StringReader(configText)))
         val src = parsed.getInterface()
         val ib = com.wireguard.config.Interface.Builder()
             .addAddresses(src.getAddresses())
@@ -79,9 +110,13 @@ object ProtonVpn {
         src.getListenPort().ifPresent { ib.setListenPort(it) }
         val config = Config.Builder().setInterface(ib.build())
             .addPeers(parsed.getPeers()).build()
-        // setState melempar exception kalau izin belum ada / tunnel gagal dibuat,
-        // jadi sampai sini tunnel benar-benar terdaftar di sistem Android.
+        // Config lama/server sama: restart bersih dulu biar tidak nyangkut mati.
+        if (realActive(activity)) {
+            be(activity).setState(tunnel, Tunnel.State.DOWN, null)
+            Thread.sleep(400)
+        }
         be(activity).setState(tunnel, Tunnel.State.UP, config)
+        active = true
         activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
             .edit().putString("config", configText).apply()
         showNotification(activity)
@@ -92,18 +127,24 @@ object ProtonVpn {
             if (rxBytes(activity) > 0) { verified = true; break }
             Thread.sleep(500); waited += 500
         }
-        return if (verified)
-            "VPN Proton nyala beneran, server membalas (masuk ${rxBytes(activity)} B). Khusus MusGosip."
+        val msg = if (verified)
+            "VPN nyala — server membalas (masuk ${rxBytes(activity)} B)."
         else
-            "VPN terdaftar di Android tapi server belum membalas (handshake belum masuk). Cek config/server Proton, atau tunggu lalu cek status lagi."
+            "VPN nyala, server belum membalas. Config lama mungkin kedaluwarsa — buat config Proton baru kalau tetap 0 B."
+        lastMessage = msg
+        return msg
+      } catch (t: Throwable) {
+        active = false; verified = false
+        throw IllegalStateException(noteError(t), t)
+      }
     }
 
     fun stop(activity: Activity): String {
         be(activity).setState(tunnel, Tunnel.State.DOWN, null)
-        active = false; verified = false
+        active = false; verified = false; lastMessage = null
         val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIF_ID)
-        return "VPN Proton mati"
+        return "VPN mati"
     }
 
     fun statusText(ctx: Context): String {
@@ -111,7 +152,7 @@ object ProtonVpn {
             // Notifikasi lama jangan bohong setelah VPN mati/dicabut sistem.
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(NOTIF_ID)
-            return "VPN mati"
+            return lastMessage ?: "VPN mati"
         }
         val rx = rxBytes(ctx); val tx = txBytes(ctx)
         verified = rx > 0

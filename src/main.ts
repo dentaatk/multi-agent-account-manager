@@ -6821,6 +6821,16 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           </div>
         </div>
 
+        <div class="me-section-title">VPN Proton</div>
+        <div class="me-section" style="padding:12px">
+          <div class="me-cell-sub" style="margin-bottom:8px">Khusus MusGosip saja. Config lama tetap bisa dipakai.</div>
+          <textarea id="vpn-proton-config" rows="3" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;..." style="width:100%;box-sizing:border-box"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="vpn-proton-on" class="wx-pill-btn primary" type="button">Nyalakan VPN</button>
+            <button id="vpn-proton-off" class="wx-pill-btn" type="button">Matikan</button>
+          </div>
+          <div id="vpn-proton-status" class="me-cell-sub" style="margin-top:8px"></div>
+        </div>
         <div class="me-section-title">${tHtml("账号与协作")}</div>
         <div class="me-section">
           <button id="open-dashboard-btn" class="me-cell" type="button">
@@ -6892,16 +6902,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           }
         </div>
 
-        <div class="me-section-title">VPN Proton</div>
-        <div class="me-section" style="padding:12px">
-          <div class="me-cell-sub" style="margin-bottom:8px">Tempel config WireGuard Proton. Nyala khusus MusGosip saja.</div>
-          <textarea id="vpn-proton-config" rows="5" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;..." style="width:100%;box-sizing:border-box"></textarea>
-          <div style="display:flex;gap:8px;margin-top:8px">
-            <button id="vpn-proton-on" class="wx-pill-btn primary" type="button">Nyalakan VPN</button>
-            <button id="vpn-proton-off" class="wx-pill-btn" type="button">Matikan</button>
-          </div>
-          <div id="vpn-proton-status" class="me-cell-sub" style="margin-top:8px"></div>
-        </div>
         <div class="me-section-title">${tHtml("偏好与系统")}</div>
         <div class="me-section">
           <button id="settings-btn" class="me-cell" type="button">
@@ -11524,15 +11524,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const ta = document.querySelector<HTMLTextAreaElement>("#vpn-proton-config");
     const st = document.querySelector<HTMLElement>("#vpn-proton-status");
     if (ta && st) {
-      const cekVpn=()=>invoke<{active:boolean;verified?:boolean;config?:string;message?:string}>("vpn_status").then((r)=>{ if(r.config && !ta.value) ta.value=r.config; st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
-      document.querySelector("#vpn-proton-on")?.addEventListener("click", async () => {
+      let vpnBusy=false;
+      const onBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-on");
+      const offBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-off");
+      const cekVpn=()=>{ if(vpnBusy) return; invoke<{active:boolean;verified?:boolean;config?:string;message?:string}>("vpn_status").then((r)=>{ if(r.config && !ta.value) ta.value=r.config; if(!vpnBusy) st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); }; cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
+      onBtn?.addEventListener("click", async () => {
+        if(vpnBusy) return; vpnBusy=true; onBtn.disabled=true; if(offBtn) offBtn.disabled=true;
         st.textContent = "Menyalakan VPN...";
         try { const r = await invoke<{active:boolean;message?:string}>("vpn_start",{config:ta.value}); st.textContent = r.message ?? (r.active?"VPN nyala":"VPN mati"); }
         catch(e){ st.textContent = String(e); }
+        finally { vpnBusy=false; onBtn.disabled=false; if(offBtn) offBtn.disabled=false; setTimeout(cekVpn,1500); }
       });
-      document.querySelector("#vpn-proton-off")?.addEventListener("click", async () => {
+      offBtn?.addEventListener("click", async () => {
+        if(vpnBusy) return; vpnBusy=true;
         try { const r = await invoke<{message?:string}>("vpn_stop"); st.textContent = r.message ?? "VPN mati"; }
         catch(e){ st.textContent = String(e); }
+        finally { vpnBusy=false; }
       });
     }
   }
