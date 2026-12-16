@@ -24627,6 +24627,43 @@ impl SessionManager {
     }
   }
 
+  async fn add_group_placeholder(
+    &self,
+    app: &AppHandle,
+    group_id: &str,
+    member_key: &AccountKey,
+    alias: &str,
+    stage_label: &str,
+  ) -> Option<String> {
+    let msg_id = Uuid::new_v4().hyphenated().to_string();
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      let g = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)?;
+      g.messages.push(GroupChatMessage {
+        id: msg_id.clone(),
+        role: "assistant".to_string(),
+        sender: Some(member_key.clone()),
+        sender_name: alias.to_string(),
+        content: String::new(),
+        created_at_ms: now_ms(),
+        status: GroupReplyStatus::Queued,
+        targets: Vec::new(),
+        error: None,
+        stage_label: Some(stage_label.to_string()),
+        hop_depth: 0,
+        auto_routed_channel: None,
+        media: Vec::new(),
+        pending_approval: None,
+        remote_id: None,
+        stage_input: None,
+      });
+      let _ = save_store_atomic(&locked.store_path, &locked.store);
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Some(msg_id)
+  }
+
   /// Parse rencana ketua menjadi subtask per anggota (urutan = member_aliases).
   /// Format utama: `SUBTASK 1 | Nama | tugas`. Juga menerima JSON dan
   /// baris `Nama: tugas`. Anggota tanpa subtask = None (jujur, tidak dikarang).
@@ -24800,6 +24837,11 @@ impl SessionManager {
         .collect()
     };
     let member_aliases: Vec<String> = member_info.iter().map(|(a, _)| a.clone()).collect();
+    let leader_alias = {
+      let locked = self.inner.lock().await;
+      Self::resolve_member_alias_locked(&locked, &leader.1)
+        .unwrap_or_else(|| "Ketua".to_string())
+    };
     let member_list = member_info
       .iter()
       .enumerate()
@@ -24929,6 +24971,73 @@ impl SessionManager {
     results.sort_by_key(|(alias, _, _)| {
       member_aliases.iter().position(|a| a == alias).unwrap_or(usize::MAX)
     });
+
+    // Supervisor: ketua memantau status. Subtask yang gagal dilempar sekali
+    // ke anggota lain yang berhasil (atau ke ketua bila semua gagal), dengan
+    // pesan baru berlabel jelas — bukan diam-diam dianggap selesai.
+    let failed: Vec<(String, String)> = results
+      .iter()
+      .filter(|(_, _, r)| r.is_none())
+      .map(|(a, t, _)| (a.clone(), t.clone()))
+      .collect();
+    if !failed.is_empty() {
+      let successful: Vec<usize> = results
+        .iter()
+        .filter(|(_, _, r)| r.is_some())
+        .filter_map(|(a, _, _)| member_aliases.iter().position(|x| x == a))
+        .collect();
+      let mut handles = Vec::new();
+      for (n, (failed_alias, task_text)) in failed.into_iter().enumerate() {
+        let (assignee_key, assignee_alias) = if successful.is_empty() {
+          (leader.1.clone(), leader_alias.clone())
+        } else {
+          let idx = successful[n % successful.len()];
+          (members[idx].1.clone(), member_aliases[idx].clone())
+        };
+        let label = format!("Supervisor: lempar ulang dari {failed_alias}");
+        let Some(msg_id) = self
+          .add_group_placeholder(&app, &group_id, &assignee_key, &assignee_alias, &label)
+          .await
+        else {
+          continue;
+        };
+        self
+          .set_group_message_stage_input(&group_id, &msg_id, &task_text)
+          .await;
+        let mgr = Arc::clone(&self);
+        let app_h = app.clone();
+        let gid = group_id.clone();
+        let uid = user_msg_id.clone();
+        handles.push(tauri::async_runtime::spawn(async move {
+          let reply = mgr
+            .run_group_member_turn_with_failover(
+              &app_h,
+              &gid,
+              &assignee_key,
+              &msg_id,
+              &uid,
+              &task_text,
+              Some(&Self::team_member_instruction()),
+              None,
+              None,
+              0,
+              None,
+            )
+            .await;
+          (failed_alias, assignee_alias, reply.map(|(_, text)| text))
+        }));
+      }
+      for handle in handles {
+        if let Ok((failed_alias, assignee_alias, reply)) = handle.await {
+          if let Some(text) = reply {
+            if let Some(slot) = results.iter_mut().find(|(a, _, r)| *a == failed_alias && r.is_none()) {
+              slot.0 = format!("{failed_alias} → dilempar ke {assignee_alias}");
+              slot.2 = Some(text);
+            }
+          }
+        }
+      }
+    }
 
     if results.iter().all(|(_, _, r)| r.is_none()) {
       fail_rest(

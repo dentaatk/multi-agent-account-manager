@@ -7,7 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.app.PendingIntent
+import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
@@ -45,6 +49,13 @@ object ProtonVpn {
         try { backend?.getStatistics(tunnel)?.totalTx() ?: 0L } catch (_: Throwable) { 0L }
 
     fun start(activity: Activity, configText: String): String {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(activity, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                activity, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4712
+            )
+        }
         activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
             .edit().putString("config", configText).apply()
         if (VpnService.prepare(activity) != null) {
@@ -96,7 +107,12 @@ object ProtonVpn {
     }
 
     fun statusText(ctx: Context): String {
-        if (!realActive(ctx)) return "VPN mati"
+        if (!realActive(ctx)) {
+            // Notifikasi lama jangan bohong setelah VPN mati/dicabut sistem.
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+            return "VPN mati"
+        }
         val rx = rxBytes(ctx); val tx = txBytes(ctx)
         verified = rx > 0
         return if (verified)
@@ -112,7 +128,15 @@ object ProtonVpn {
                 NotificationChannel(CHANNEL, "VPN Proton MusGosip", NotificationManager.IMPORTANCE_LOW)
             )
         }
+        val openIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        val pending = openIntent?.let {
+            PendingIntent.getActivity(
+                ctx, 0, it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
         val notif = NotificationCompat.Builder(ctx, CHANNEL)
+            .setContentIntent(pending)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("VPN Proton nyala")
             .setContentText("Khusus aplikasi MusGosip saja")

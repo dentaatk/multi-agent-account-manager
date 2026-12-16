@@ -4202,6 +4202,7 @@ body,
 
 .group-chat-input {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   max-height: 132px;
   resize: vertical;
@@ -10230,13 +10231,17 @@ body.wx-col-resizing * {
 :root[data-platform="android"] {
   --android-nav-safe-bottom: 8px;
 }
-:root[data-platform="android"] .mobile-shell {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--android-nav-safe-bottom));
-}
 :root[data-platform="android"] .wx-mobile .mobile-bottom-nav {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--android-nav-safe-bottom) + 5px);
 }
 :root[data-platform="android"] .wx-mobile .direct-fullscreen-overlay .group-composer,
 :root[data-platform="android"] .mobile-shell .group-composer {
   padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), 10px) + var(--android-nav-safe-bottom));
+}
+
+/* HP kecil: bar mode grup membungkus, tidak ada tombol sembunyi di luar layar */
+@media (max-width: 380px) {
+  .mobile-shell .group-workflow-bar { flex-wrap: wrap; overflow-x: visible; }
+  .mobile-shell .workflow-mode-group,
+  .mobile-shell .workflow-hops-group { flex-wrap: wrap; }
 }

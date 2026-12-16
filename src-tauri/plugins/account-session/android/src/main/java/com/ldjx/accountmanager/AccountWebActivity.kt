@@ -1095,6 +1095,11 @@ class AccountWebActivity : AppCompatActivity() {
                         destroyPopupWebView()
                         return
                     }
+                    val wv = mainWebView
+                    if (wv != null && wv.canGoBack()) {
+                        wv.goBack()
+                        return
+                    }
                     returnToAccountList()
                 }
             },
@@ -2293,11 +2298,14 @@ class AccountWebActivity : AppCompatActivity() {
                 }.getOrNull()
                 val refererUrl = view.url
                 val effectiveUa = userAgent?.takeIf { it.isNotBlank() } ?: view.settings.userAgentString
-                // Unduhan http/https dialihkan ke Chrome: unduhan Chrome jalan
-                // di latar belakang, jadi tidak putus saat pindah aplikasi.
-                // Blob/data tetap internal karena Chrome tidak bisa mengakses
-                // blob milik WebView ini.
-                if (openDownloadInChrome(url)) {
+                // Unduhan publik dialihkan ke Chrome (jalan di latar belakang).
+                // Tapi unduhan yang butuh cookie login akun / proxy TIDAK boleh
+                // ke Chrome: cookie & proxy tidak ikut, hasilnya halaman login
+                // atau IP salah. Yang begitu diunduh internal (cookie+proxy ikut).
+                // Blob/data juga internal, Chrome tidak bisa mengakses blob WebView.
+                val needsSession = !spec.proxyUrl.isNullOrBlank() ||
+                    !runCatching { profileCookies?.getCookie(url) }.getOrNull().isNullOrBlank()
+                if (!needsSession && openDownloadInChrome(url)) {
                     showDownloadStatus(
                         AccountSessionLanguage.text(
                             "Membuka unduhan di Chrome: $initialName",

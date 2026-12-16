@@ -991,8 +991,12 @@ let mobileGroupToolsOpen = false;
 // Tombol back Android: kembali ke halaman sebelumnya, bukan keluar aplikasi.
 const mobileTabHistory: MobileTab[] = [];
 (window as unknown as { __musgosipBack?: () => boolean }).__musgosipBack = () => {
-  if (!snapshot || !isMobilePlatform(snapshot.platform)) return false;
+  if (!snapshot) return true;
+  if (!isMobilePlatform(snapshot.platform)) return false;
   if (mobileQuickMenuOpen) { mobileQuickMenuOpen = false; render(); return true; }
+  if (mobileGroupToolsOpen) { mobileGroupToolsOpen = false; render(); return true; }
+  if (groupSearchOpen) { groupSearchOpen = false; groupSearchQuery = ""; render(); return true; }
+  if (groupTargetPopoverOpen) { groupTargetPopoverOpen = false; render(); return true; }
   if (modal.kind !== "none") { void setModal({ kind: "none" }); return true; }
   const groupStageOpen = viewMode === "groups" && !mobileGroupListOpen && Boolean(snapshot.activeGroupId);
   if (groupStageOpen) { mobileGroupListOpen = true; mobileTab = "messages"; render(); return true; }
