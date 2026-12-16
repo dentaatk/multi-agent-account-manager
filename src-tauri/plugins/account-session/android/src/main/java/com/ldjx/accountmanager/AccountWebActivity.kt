@@ -2293,6 +2293,20 @@ class AccountWebActivity : AppCompatActivity() {
                 }.getOrNull()
                 val refererUrl = view.url
                 val effectiveUa = userAgent?.takeIf { it.isNotBlank() } ?: view.settings.userAgentString
+                // Unduhan http/https dialihkan ke Chrome: unduhan Chrome jalan
+                // di latar belakang, jadi tidak putus saat pindah aplikasi.
+                // Blob/data tetap internal karena Chrome tidak bisa mengakses
+                // blob milik WebView ini.
+                if (openDownloadInChrome(url)) {
+                    showDownloadStatus(
+                        AccountSessionLanguage.text(
+                            "Membuka unduhan di Chrome: $initialName",
+                            "Opening download in Chrome: $initialName",
+                        ),
+                        canOpen = false, showDir = false, isError = false, autoHide = true,
+                    )
+                    return
+                }
                 startHttpDownload(
                     sessionGen = gen,
                     spec = spec,
@@ -2311,6 +2325,25 @@ class AccountWebActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    private fun openDownloadInChrome(rawUrl: String): Boolean {
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") return false
+        val chromeIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.android.chrome")
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { startActivity(chromeIntent) }.isSuccess) return true
+        // Chrome tidak ada: browser bawaan tetap lebih aman dari unduhan
+        // internal yang putus saat aplikasi ditinggal.
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { startActivity(fallbackIntent) }.isSuccess
     }
 
     private fun resolveJavaNetProxy(proxyUrl: String?): Proxy? {
