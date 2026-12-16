@@ -167,34 +167,15 @@ object ProtonVpn {
         src.getListenPort().ifPresent { ib.setListenPort(it) }
         val config = Config.Builder().setInterface(ib.build())
             .addPeers(parsed.getPeers()).build()
-        // Config lama/server sama: restart bersih dulu biar tidak nyangkut mati.
-        if (realActive(activity)) {
-            be(activity).setState(tunnel, Tunnel.State.DOWN, null)
-            Thread.sleep(400)
-        }
-        try {
-            be(activity).setState(tunnel, Tunnel.State.UP, config)
-        } catch (first: Throwable) {
-            // Tunnel lama nyangkut: matikan bersih, tunggu, coba sekali lagi.
-            try { be(activity).setState(tunnel, Tunnel.State.DOWN, null) } catch (_: Throwable) {}
-            Thread.sleep(800)
-            be(activity).setState(tunnel, Tunnel.State.UP, config)
-        }
+        // Jalur sederhana seperti MusClone yang langsung bisa: sekali setState UP,
+        // tanpa restart/retry/tunggu handshake yang bisa mengganggu tunnel.
+        be(activity).setState(tunnel, Tunnel.State.UP, config)
         active = true
+        verified = false
         activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
             .edit().putString("config", configText).apply()
         showNotification(activity)
-        // Verifikasi jujur: tunggu balasan server (handshake) maks ~10 detik.
-        verified = false
-        var waited = 0
-        while (waited < 10_000) {
-            if (rxBytes(activity) > 0) { verified = true; break }
-            Thread.sleep(500); waited += 500
-        }
-        val msg = if (verified)
-            "VPN nyala — server membalas (masuk ${rxBytes(activity)} B)."
-        else
-            "VPN nyala, server belum membalas. Config lama mungkin kedaluwarsa — buat config Proton baru kalau tetap 0 B."
+        val msg = "VPN nyala — khusus MusGosip."
         lastMessage = msg
         return msg
       } catch (t: Throwable) {
