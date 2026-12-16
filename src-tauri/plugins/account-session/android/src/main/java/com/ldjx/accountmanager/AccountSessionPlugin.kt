@@ -8,6 +8,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
@@ -155,6 +158,22 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Volatile
     private var lastDownloadedPath: String? = null
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        val componentActivity = activity as? ComponentActivity ?: return
+        componentActivity.onBackPressedDispatcher.addCallback(componentActivity, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript("window.__musgosipBack ? window.__musgosipBack() : false") { result ->
+                    if (result != "true") {
+                        isEnabled = false
+                        componentActivity.onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        })
+    }
 
     @Command
     fun vpnStart(invoke: Invoke) {

@@ -988,6 +988,19 @@ let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
+// Tombol back Android: kembali ke halaman sebelumnya, bukan keluar aplikasi.
+const mobileTabHistory: MobileTab[] = [];
+(window as unknown as { __musgosipBack?: () => boolean }).__musgosipBack = () => {
+  if (!snapshot || !isMobilePlatform(snapshot.platform)) return false;
+  if (mobileQuickMenuOpen) { mobileQuickMenuOpen = false; render(); return true; }
+  if (modal.kind !== "none") { void setModal({ kind: "none" }); return true; }
+  const groupStageOpen = viewMode === "groups" && !mobileGroupListOpen && Boolean(snapshot.activeGroupId);
+  if (groupStageOpen) { mobileGroupListOpen = true; mobileTab = "messages"; render(); return true; }
+  const prevTab = mobileTabHistory.pop();
+  if (prevTab && prevTab !== mobileTab) { mobileTab = prevTab; mobileGroupListOpen = true; render(); return true; }
+  if (mobileTab !== "messages") { mobileTab = "messages"; mobileGroupListOpen = true; render(); return true; }
+  return false;
+};
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
 const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
@@ -9302,6 +9315,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.mobileTab as MobileTab | undefined;
       if (!next || mobileTab === next) return;
+      mobileTabHistory.push(mobileTab);
       mobileTab = next;
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;

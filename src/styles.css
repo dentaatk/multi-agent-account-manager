@@ -10228,7 +10228,7 @@ body.wx-col-resizing * {
 
 /* Jarak aman tombol navigasi Android (3 tombol/gesture) agar composer & tab bawah tidak mepet */
 :root[data-platform="android"] {
-  --android-nav-safe-bottom: 36px;
+  --android-nav-safe-bottom: 8px;
 }
 :root[data-platform="android"] .mobile-shell {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--android-nav-safe-bottom));
