@@ -2454,15 +2454,20 @@ class AccountWebActivity : AppCompatActivity() {
                 // ke Chrome: cookie & proxy tidak ikut, hasilnya halaman login
                 // atau IP salah. Yang begitu diunduh internal (cookie+proxy ikut).
                 // Blob/data juga internal, Chrome tidak bisa mengakses blob WebView.
-                val needsSession = !spec.proxyUrl.isNullOrBlank() ||
-                    !runCatching { profileCookies?.getCookie(url) }.getOrNull().isNullOrBlank()
-                if (!needsSession && openDownloadInChrome(url)) {
+                // Video/media di Chrome cuma diputar, tidak jadi file.
+                // Pakai DownloadManager sistem: masuk folder Download,
+                // terlihat di notifikasi, jalan terus walau pindah aplikasi.
+                // Kalau proxy/VPN aktif, unduh internal agar rute tidak bocor.
+                val cookieHeader = runCatching { profileCookies?.getCookie(url) }.getOrNull()
+                if (spec.proxyUrl.isNullOrBlank() && !ProtonVpn.active &&
+                    enqueueSystemDownload(url, initialName, mimeType, effectiveUa, refererUrl, cookieHeader)
+                ) {
                     showDownloadStatus(
                         AccountSessionLanguage.text(
-                            "Membuka unduhan di Chrome: $initialName",
-                            "Opening download in Chrome: $initialName",
+                            "Mengunduh ke folder Download: $initialName",
+                            "Downloading to Downloads: $initialName",
                         ),
-                        canOpen = false, showDir = false, isError = false, autoHide = true,
+                        canOpen = false, showDir = true, isError = false, autoHide = true,
                     )
                     return
                 }
@@ -2484,6 +2489,35 @@ class AccountWebActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    private fun enqueueSystemDownload(
+        rawUrl: String,
+        fileName: String,
+        mimeType: String?,
+        userAgent: String,
+        refererUrl: String?,
+        cookieHeader: String?,
+    ): Boolean {
+        return runCatching {
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val request = DownloadManager.Request(Uri.parse(rawUrl)).apply {
+                setTitle(fileName)
+                setDescription(AccountSessionLanguage.text("MusGosip", "MusGosip"))
+                setMimeType(resolveMimeType(fileName, mimeType))
+                setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                )
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
+                if (!cookieHeader.isNullOrBlank()) addRequestHeader("Cookie", cookieHeader)
+                if (!refererUrl.isNullOrBlank()) addRequestHeader("Referer", refererUrl)
+            }
+            dm.enqueue(request)
+            true
+        }.getOrDefault(false)
     }
 
     private fun openDownloadInChrome(rawUrl: String): Boolean {
