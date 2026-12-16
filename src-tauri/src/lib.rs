@@ -1415,12 +1415,13 @@ async fn send_group_message(
   content: String,
   target_members: Option<Vec<AccountKey>>,
   auto_channels: Option<Vec<String>>,
+  attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelolaan akun yang dapat mengirim pesan grup chat".to_string());
   }
   mgr
-    .send_group_message(&app, group_id, content, target_members, auto_channels)
+    .send_group_message(&app, group_id, content, target_members, auto_channels, attachments)
     .await
 }
 

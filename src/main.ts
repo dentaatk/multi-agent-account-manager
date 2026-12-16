@@ -1475,6 +1475,8 @@ function modalOverlayClass(): string {
   return shouldAnimateModal ? "inline-modal animate-in" : "inline-modal";
 }
 const groupDrafts: Record<string, string> = {};
+const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
+let groupAttachError = "";
 const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
 let newTopicConfirmGroupId: string | null = null;
@@ -8661,13 +8663,15 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       .map(escapeHtml)
                       .join(" · @")}</div>`
                   : "";
+              const userMediaHtml = (msg.media ?? []).length > 0 ? `<div class="direct-user-media">${(msg.media ?? []).map((m) => m.kind === "image" && m.url ? `<img class="direct-user-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />` : m.kind === "video" && m.url ? `<video class="group-media-video" src="${escapeHtml(m.url)}" controls preload="metadata"></video>` : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`).join("")}</div>` : "";
               return `
                 ${timeDividerHtml}
                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
                   <div class="group-msg-user-col">
                     <div class="group-bubble user">
                       ${targetSummary}
-                      <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>
+                      ${userMediaHtml}
+                      ${msg.content.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>` : ""}
                       <div class="group-save-ctx-wrap">
                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>
                         <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>
@@ -9077,10 +9081,14 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
         `
         }
+        ${(groupAttachedFiles[activeGroup.id] ?? []).length > 0 ? `<div class="direct-attach-row">${(groupAttachedFiles[activeGroup.id] ?? []).map((f, idx) => `<span class="direct-attach-chip">${f.previewDataUrl ? `<img class="direct-attach-thumb" src="${escapeHtml(f.previewDataUrl)}" alt="" />` : ""}<span>${escapeHtml(f.name)}</span><button class="direct-attach-remove" data-remove-group-attach-idx="${idx}" type="button" aria-label="${tHtml("移除附件")}">×</button></span>`).join("")}</div>` : ""}
+        ${groupAttachError ? `<div class="group-composer-hint" role="alert">${escapeHtml(groupAttachError)}</div>` : ""}
+        <input id="group-file-input" type="file" multiple hidden />
         <div class="group-input-wrap">
           <div id="group-mention-menu" class="group-mention-menu" hidden></div>
           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
           <div class="group-input-row">
+            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="Lampiran file/video/gambar (maks 3, 8MB/file)" ${groupSending ? "disabled" : ""}>+</button>
             <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
             <textarea
               id="group-chat-input"
@@ -10266,8 +10274,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const submitGroupMessage = async () => {
     const gid = state.activeGroupId;
     if (!gid || groupSending) return;
-    const raw = (groupDrafts[gid] ?? "").trim();
-    if (!raw) return;
+    const rawDraft = (groupDrafts[gid] ?? "").trim();
+    const files = groupAttachedFiles[gid] ?? [];
+    if (!rawDraft && files.length === 0) return;
+    const textFiles = files.filter((f) => !f.isBinary && f.textContent != null);
+    const binFiles = files.filter((f) => f.isBinary && f.dataBase64);
+    const attachBlock = textFiles.map((f) => `[Lampiran: ${f.name}]\n\`\`\`\n${(f.textContent ?? "").trimEnd()}\n\`\`\``).join("\n\n");
+    const raw = [rawDraft, attachBlock].filter(Boolean).join("\n\n") || "Lihat lampiran ini.";
+    const uploadAttachments: DirectUploadAttachment[] = binFiles.map((f) => ({ name: f.name, mimeType: f.mimeType, dataBase64: f.dataBase64!, size: f.size }));
     const group = state.groupChats.find((g) => g.id === gid);
     const chosen = (groupTargets[gid] ?? []).filter((t) =>
       group?.members.some((m) => sameAccountKey(m, t))
@@ -10295,8 +10309,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       groupAutoChannels[gid] = chosenAutoChannels;
     }
     groupSending = true;
+    groupAttachError = "";
     forceChatScrollBottomKeys.add(`group:${gid}`);
     groupDrafts[gid] = "";
+    groupAttachedFiles[gid] = [];
     render();
     restoreScrollPosition();
     let ok = false;
@@ -10306,6 +10322,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         content: raw,
         targetMembers: chosen.length > 0 ? chosen : null,
         autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
+        attachments: uploadAttachments.length > 0 ? uploadAttachments : null,
       });
       if (ok) {
         forceChatScrollBottomKeys.add(`group:${gid}`);
@@ -10313,7 +10330,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     } finally {
       groupSending = false;
       if (!ok && !groupDrafts[gid]) {
-        groupDrafts[gid] = raw;
+        groupDrafts[gid] = rawDraft;
+        groupAttachedFiles[gid] = files;
       }
       render();
       restoreScrollPosition();
@@ -10761,6 +10779,41 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#group-send-btn")?.addEventListener("click", () => {
     void submitGroupMessage();
+  });
+  document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
+    document.querySelector<HTMLInputElement>("#group-file-input")?.click();
+  });
+  document.querySelector<HTMLInputElement>("#group-file-input")?.addEventListener("change", async (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    const gid = state.activeGroupId;
+    if (!gid || !input.files) return;
+    const current = [...(groupAttachedFiles[gid] ?? [])];
+    groupAttachError = "";
+    for (const file of Array.from(input.files)) {
+      if (current.length >= 3) { groupAttachError = "Maks 3 lampiran."; break; }
+      if (file.size > 8 * 1024 * 1024) { groupAttachError = `File ${file.name} lebih dari 8MB.`; continue; }
+      const mime = (file.type || "application/octet-stream").trim();
+      try {
+        if (file.size <= 60 * 1024 && !mime.startsWith("image/") && !mime.startsWith("video/")) {
+          const text = await file.text();
+          if (!text.includes("\u0000")) { current.push({ name: file.name, mimeType: mime, size: file.size, isBinary: false, textContent: text }); continue; }
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(typeof r.result === "string" ? r.result : ""); r.onerror = () => reject(r.error); r.readAsDataURL(file); });
+        const comma = dataUrl.indexOf(",");
+        current.push({ name: file.name || `file-${Date.now()}`, mimeType: mime, size: file.size, isBinary: true, dataBase64: comma >= 0 ? dataUrl.slice(comma + 1) : "", previewDataUrl: mime.startsWith("image/") && file.size <= 4 * 1024 * 1024 ? dataUrl : undefined });
+      } catch { groupAttachError = `Gagal baca ${file.name}.`; }
+    }
+    groupAttachedFiles[gid] = current;
+    input.value = "";
+    rerenderPreservingScroll();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-remove-group-attach-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = state.activeGroupId; if (!gid) return;
+      const arr = [...(groupAttachedFiles[gid] ?? [])];
+      const idx = Number(btn.dataset.removeGroupAttachIdx ?? "-1");
+      if (idx >= 0 && idx < arr.length) { arr.splice(idx, 1); groupAttachedFiles[gid] = arr; rerenderPreservingScroll(); }
+    });
   });
 
   document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {

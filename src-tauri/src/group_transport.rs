@@ -176,6 +176,7 @@ pub async fn execute_openai_api_turn<F>(
   agent: &ExternalAgentRecord,
   system_prompt: &str,
   user_prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
   mut on_progress: F,
 ) -> Result<String, String>
 where
@@ -195,10 +196,18 @@ where
       "content": system_prompt.trim()
     }));
   }
-  messages.push(serde_json::json!({
-    "role": "user",
-    "content": user_prompt
-  }));
+  if attachments.is_empty() {
+    messages.push(serde_json::json!({ "role": "user", "content": user_prompt }));
+  } else {
+    let mut parts = vec![serde_json::json!({ "type": "text", "text": user_prompt })];
+    for att in attachments {
+      if !att.mime_type.trim().to_ascii_lowercase().starts_with("image/") {
+        return Err(format!("Anggota API hanya bisa menerima gambar, bukan {}. Pakai anggota Muse/Hark untuk file/video.", att.name));
+      }
+      parts.push(serde_json::json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", att.mime_type.trim(), att.data_base64.trim()) } }));
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": parts }));
+  }
 
   let body = serde_json::json!({
     "model": agent.model,

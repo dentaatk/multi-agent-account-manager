@@ -2172,6 +2172,7 @@ struct GroupAttachment {
   filename: String,
   mime_type: String,
   content: String,
+  data_base64: Option<String>,
 }
 
 #[cfg(desktop)]
@@ -2180,12 +2181,14 @@ fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment: &GroupAtt
   let name_json = serde_json::to_string(&attachment.filename).unwrap_or_else(|_| "\"draft.md\"".to_string());
   let mime_json = serde_json::to_string(&attachment.mime_type).unwrap_or_else(|_| "\"text/markdown\"".to_string());
   let content_json = serde_json::to_string(&attachment.content).unwrap_or_else(|_| "\"\"".to_string());
+  let data_json = serde_json::to_string(&attachment.data_base64).unwrap_or_else(|_| "null".to_string());
   r#"(() => {
   try {
     const adapter = __ADAPTER__;
     const fileName = __FILENAME__;
     const mimeType = __MIME__;
     const content = __CONTENT__;
+    const dataBase64 = __DATA_BASE64__;
 
     const isVisibleEl = (el, minW = 16, minH = 12) => {
       if (!el || !el.isConnected) return false;
@@ -2222,14 +2225,23 @@ fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment: &GroupAtt
       composer = fb[0] || null;
     }
 
-    const file = new File([content], fileName, { type: mimeType });
+    let file;
+    if (dataBase64) {
+      const bin = atob(dataBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      file = new File([bytes], fileName, { type: mimeType });
+    } else {
+      file = new File([content], fileName, { type: mimeType });
+    }
     const dt = new DataTransfer();
     dt.items.add(file);
 
     const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter((inp) => {
       if (inp.disabled) return false;
       const acc = (inp.getAttribute('accept') || '').toLowerCase();
-      if (acc && /(?:image|audio|video)\//.test(acc) && !/(?:\.md|\.txt|text\/|application\/|\*)/.test(acc)) {
+      const mimeCat = (mimeType.split('/')[0] || '').toLowerCase();
+      if (acc && /(?:image|audio|video)\//.test(acc) && !acc.includes(mimeCat + '/') && !/(?:\.md|\.txt|text\/|application\/|\*)/.test(acc)) {
         return false;
       }
       return true;
@@ -2285,6 +2297,7 @@ fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment: &GroupAtt
     .replace("__FILENAME__", &name_json)
     .replace("__MIME__", &mime_json)
     .replace("__CONTENT__", &content_json)
+    .replace("__DATA_BASE64__", &data_json)
 }
 
 #[cfg(desktop)]
@@ -12072,6 +12085,7 @@ impl SessionManager {
                   &ext,
                   "你是运行在多智能体管理台中的直连单聊助手，请使用清晰结构化的中文或用户语言直接回复。",
                   &prompt_to_send,
+                  &[],
                   |partial| {
                     let _ = prog_tx.send(partial);
                   },
@@ -21471,8 +21485,25 @@ impl SessionManager {
     content: String,
     target_members: Option<Vec<AccountKey>>,
     auto_channels: Option<Vec<String>>,
+    attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
   ) -> Result<ManagerSnapshot, String> {
-      let trimmed = content.trim().to_string();
+      let atts = attachments.unwrap_or_default();
+      if atts.len() > 3 {
+        return Err("Lampirkan hingga 3 file sekaligus".to_string());
+      }
+      let mut user_media = Vec::with_capacity(atts.len());
+      for att in &atts {
+        if att.data_base64.len() > 11_200_000 {
+          return Err(format!("File \u{201c}{}\u{201d} lebih dari 8MB", att.name));
+        }
+        let mime = att.mime_type.trim().to_ascii_lowercase();
+        let kind = if mime.starts_with("image/") { "image" } else if mime.starts_with("video/") { "video" } else { "file" };
+        let url = if kind == "image" && att.data_base64.len() <= 350_000 {
+          format!("data:{};base64,{}", att.mime_type.trim(), att.data_base64.trim())
+        } else { String::new() };
+        user_media.push(GroupMediaAttachment { kind: kind.to_string(), url, mime_type: Some(att.mime_type.clone()), name: Some(att.name.clone()) });
+      }
+      let trimmed = if content.trim().is_empty() && !atts.is_empty() { "Lihat lampiran ini.".to_string() } else { content.trim().to_string() };
       if trimmed.is_empty() {
         return Err("Isi pengiriman wajib diisi".to_string());
       }
@@ -21546,7 +21577,7 @@ impl SessionManager {
           stage_label: None,
           hop_depth: 0,
           auto_routed_channel: None,
-          media: Vec::new(),
+          media: user_media,
           pending_approval: None,
           remote_id: None,
           stage_input: None,
@@ -21662,7 +21693,7 @@ impl SessionManager {
           let raw_content = trimmed.clone();
           tauri::async_runtime::spawn(async move {
             mgr
-              .run_group_team_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs)
+              .run_group_team_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs, atts)
               .await;
           });
         }
@@ -21674,7 +21705,7 @@ impl SessionManager {
           let raw_content = trimmed.clone();
           tauri::async_runtime::spawn(async move {
             mgr
-              .run_group_review_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs)
+              .run_group_review_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs, atts)
               .await;
           });
         }
@@ -21687,6 +21718,7 @@ impl SessionManager {
             let gid = group_id.clone();
             let uid = user_msg_id.clone();
             let raw_content = trimmed.clone();
+            let atts = atts.clone();
             let visited = initial_visited.clone();
             tauri::async_runtime::spawn(async move {
               if order_idx > 0 {
@@ -21703,6 +21735,7 @@ impl SessionManager {
                   raw_content,
                   0,
                   visited,
+                  atts,
                 )
                 .await;
             });
@@ -21715,6 +21748,7 @@ impl SessionManager {
             let gid = group_id.clone();
             let uid = user_msg_id.clone();
             let raw_content = trimmed.clone();
+            let atts = atts.clone();
             tauri::async_runtime::spawn(async move {
               if order_idx > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
@@ -21730,7 +21764,7 @@ impl SessionManager {
                   &raw_content,
                   stage_label.as_deref(),
                   None,
-                  None,
+                  &atts,
                   0,
                   auto_ch.as_ref(),
                 )
@@ -21755,6 +21789,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
+    upload_attachments: &[crate::protocol_client::DirectUploadAttachment],
     hop_depth: u8,
     auto_channel: Option<&ProviderId>,
   ) -> Option<(AccountKey, String)> {
@@ -21769,6 +21804,7 @@ impl SessionManager {
         stage_instruction,
         fallback_stage_instruction,
         attachment,
+        upload_attachments,
         hop_depth,
       )
       .await
@@ -21861,6 +21897,7 @@ impl SessionManager {
           stage_instruction,
           fallback_stage_instruction,
           attachment,
+          upload_attachments,
           hop_depth,
         )
         .await
@@ -21959,12 +21996,15 @@ impl SessionManager {
           return Err("Anggota ini saat ini belum masuk atau konfigurasinya tidak tersedia. Periksa status anggota dulu.".to_string());
         }
 
-        let (user_msg_id, user_content) = locked.store.group_chats[g_idx].messages[..msg_idx]
+        let (user_msg_id, user_content, user_has_media) = locked.store.group_chats[g_idx].messages[..msg_idx]
           .iter()
           .rev()
           .find(|m| m.role == "user" && !m.content.trim().is_empty())
-          .map(|m| (m.id.clone(), m.content.clone()))
+          .map(|m| (m.id.clone(), m.content.clone(), !m.media.is_empty()))
           .ok_or_else(|| "Pesan pertanyaan asli yang sesuai tidak ditemukan. Kirim ulang.".to_string())?;
+        if user_has_media {
+          return Err("Tugas berlampiran tidak bisa diulang tanpa file aslinya. Kirim ulang tugas + lampirannya.".to_string());
+        }
         // Mode Tim: subtask tersimpan jadi tugas anggota (bukan tugas utuh);
         // instruksi ketua/rangkuman tersimpan jadi instruksi tahap.
         if matches!(stage_label.as_deref(), Some(label) if label.starts_with("Ketua: bagi tugas"))
@@ -22025,7 +22065,7 @@ impl SessionManager {
             &raw_content,
             stage_instruction.as_deref(),
             None,
-            None,
+            &[],
             hop_depth,
             auto_ch.as_ref(),
           )
@@ -23095,6 +23135,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
+    upload_attachments: &[crate::protocol_client::DirectUploadAttachment],
     hop_depth: u8,
   ) -> Option<Option<String>> {
     let (enabled, proxy_url, timezone, entry_url, bound_thread_url) = {
@@ -23139,6 +23180,14 @@ impl SessionManager {
     };
     if !enabled {
       return None;
+    }
+    if !upload_attachments.is_empty()
+      && !member_key.provider_id.is_muse()
+      && !member_key.provider_id.is_hark()
+    {
+      self.update_group_message_state(app, group_id, msg_id, GroupReplyStatus::Error, None,
+        Some(Some("Anggota ini belum bisa menerima lampiran file/video/gambar. Pakai anggota Muse/Hark untuk tugas berlampiran.".to_string())), true).await;
+      return Some(None);
     }
 
     let inlined_stage = match attachment {
@@ -23262,7 +23311,7 @@ impl SessionManager {
         &cookie_header,
         timezone.as_deref(),
         &prompt,
-        &[],
+        upload_attachments,
         bound_thread_url.as_deref(),
         Some(prog_tx.clone()),
       )
@@ -23301,7 +23350,7 @@ impl SessionManager {
         proxy_url.as_ref(),
         &cookie_header,
         &prompt,
-        &[],
+        upload_attachments,
         Some(prog_tx.clone()),
       )
       .await
@@ -23628,6 +23677,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
+    upload_attachments: &[crate::protocol_client::DirectUploadAttachment],
     hop_depth: u8,
   ) -> Option<String> {
     let transport = {
@@ -23672,6 +23722,7 @@ impl SessionManager {
               stage_instruction,
               fallback_stage_instruction,
               attachment,
+              upload_attachments,
               hop_depth,
             )
             .await
@@ -23727,6 +23778,7 @@ impl SessionManager {
                 stage_instruction,
                 fallback_stage_instruction,
                 attachment,
+                upload_attachments,
                 hop_depth,
               )
               .await
@@ -23751,7 +23803,7 @@ impl SessionManager {
         }
         #[cfg(not(desktop))]
         {
-          let _ = (fallback_stage_instruction, attachment);
+          let _ = (fallback_stage_instruction, attachment, upload_attachments);
           self
             .update_group_message_state(
               app,
@@ -23778,6 +23830,7 @@ impl SessionManager {
             user_msg_id,
             raw_user_content,
             stage_instruction,
+            upload_attachments,
             hop_depth,
           )
           .await
@@ -23796,6 +23849,7 @@ impl SessionManager {
     user_msg_id: &str,
     raw_user_content: &str,
     stage_instruction: Option<&str>,
+    upload_attachments: &[crate::protocol_client::DirectUploadAttachment],
     hop_depth: u8,
   ) -> Option<String> {
     if !self
@@ -23865,9 +23919,27 @@ impl SessionManager {
       }
     });
 
+    #[cfg(desktop)]
+    let cli_prompt;
+    #[cfg(desktop)]
+    let full_prompt = if agent.kind == ExternalAgentKind::LocalCli && !upload_attachments.is_empty() {
+      use base64::Engine as _;
+      let dir = std::env::temp_dir().join(format!("musgosip-attach-{}", Uuid::new_v4()));
+      let _ = std::fs::create_dir_all(&dir);
+      let mut paths = Vec::new();
+      for att in upload_attachments {
+        let safe: String = att.name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+        let path = dir.join(if safe.is_empty() { "lampiran".to_string() } else { safe });
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(att.data_base64.trim()) {
+          if std::fs::write(&path, bytes).is_ok() { paths.push(path.display().to_string()); }
+        }
+      }
+      cli_prompt = format!("{full_prompt}\n\nLampiran tersimpan di:\n{}", paths.join("\n"));
+      &cli_prompt
+    } else { &full_prompt };
     let result = match agent.kind {
       ExternalAgentKind::OpenaiApi => {
-        group_transport::execute_openai_api_turn(agent, &system_section, &user_section, |partial| {
+        group_transport::execute_openai_api_turn(agent, &system_section, &user_section, upload_attachments, |partial| {
           let _ = prog_tx.send(partial);
         })
         .await
@@ -23876,7 +23948,7 @@ impl SessionManager {
         #[cfg(desktop)]
         {
           let _ = &full_prompt;
-          group_transport::execute_local_cli_turn(agent, &full_prompt, |partial| {
+          group_transport::execute_local_cli_turn(agent, full_prompt, |partial| {
             let _ = prog_tx.send(partial);
           })
           .await
@@ -24089,6 +24161,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
+    upload_attachments: &[crate::protocol_client::DirectUploadAttachment],
     hop_depth: u8,
   ) -> Option<String> {
     if !self
@@ -24190,6 +24263,14 @@ impl SessionManager {
         }
       }
 
+      for att in upload_attachments {
+        let ga = GroupAttachment { filename: att.name.clone(), mime_type: att.mime_type.clone(), content: String::new(), data_base64: Some(att.data_base64.clone()) };
+        if !Self::try_attach_file_in_webview(&wv, &adapter, &ga).await {
+          self.update_group_message_state(app, group_id, msg_id, GroupReplyStatus::Error, Some(String::new()),
+            Some(Some(format!("Lampiran {} gagal ditempel ke halaman akun ini.", att.name))), true).await;
+          return None;
+        }
+      }
       let mut send_js = build_group_send_js(&adapter, msg_id, &effective_prompt_text);
       let mut send_res_opt = None;
       let mut send_eval_misses = 0usize;
@@ -24795,6 +24876,7 @@ impl SessionManager {
     user_msg_id: String,
     raw_user_content: String,
     jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
+    atts: Vec<crate::protocol_client::DirectUploadAttachment>,
   ) {
     if jobs.len() < 3 {
       return;
@@ -24854,6 +24936,7 @@ impl SessionManager {
       })
       .collect::<Vec<_>>()
       .join("\n");
+    let attach_note = if atts.is_empty() { String::new() } else { format!(" Lampiran ikut terkirim ke kamu dan tiap anggota: {}. Bagi tugas berdasarkan lampiran itu.", atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")) };
     let leader_instruction = format!(
       "Kamu ketua tim. Tugas utamanya ada pada pesan ini. JANGAN kerjakan tugasnya sendiri. \
        Bagilah tugas menjadi tepat {} subtask yang berbeda dan tidak tumpang tindih, \
@@ -24869,6 +24952,7 @@ impl SessionManager {
         .collect::<Vec<_>>()
         .join("\n")
     );
+    let leader_instruction = format!("{leader_instruction}{attach_note}");
     self
       .set_group_message_stage_input(&group_id, &leader.2, &leader_instruction)
       .await;
@@ -24884,7 +24968,7 @@ impl SessionManager {
         &raw_user_content,
         Some(&leader_instruction),
         None,
-        None,
+        &atts,
         0,
         None,
       )
@@ -24939,6 +25023,7 @@ impl SessionManager {
           let key = job.1.clone();
           let msg_id = job.2.clone();
           let task_text = subtask.clone();
+          let atts = atts.clone();
           let alias = member_aliases[i].clone();
           handles.push(tauri::async_runtime::spawn(async move {
             let reply = mgr
@@ -24951,7 +25036,7 @@ impl SessionManager {
                 &task_text,
                 Some(&Self::team_member_instruction()),
                 None,
-                None,
+                &atts,
                 0,
                 None,
               )
@@ -25008,6 +25093,7 @@ impl SessionManager {
         let app_h = app.clone();
         let gid = group_id.clone();
         let uid = user_msg_id.clone();
+        let atts = atts.clone();
         handles.push(tauri::async_runtime::spawn(async move {
           let reply = mgr
             .run_group_member_turn_with_failover(
@@ -25019,7 +25105,7 @@ impl SessionManager {
               &task_text,
               Some(&Self::team_member_instruction()),
               None,
-              None,
+              &atts,
               0,
               None,
             )
@@ -25084,7 +25170,7 @@ impl SessionManager {
         &raw_user_content,
         Some(&summary_instruction),
         None,
-        None,
+        &[],
         0,
         None,
       )
@@ -25098,6 +25184,7 @@ impl SessionManager {
     user_msg_id: String,
     raw_user_content: String,
     jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
+    atts: Vec<crate::protocol_client::DirectUploadAttachment>,
   ) {
     let mut completed: Vec<(String, String)> = Vec::new();
     for (pos, (idx, member_key, msg_id, stage_label, auto_ch)) in jobs.iter().enumerate() {
@@ -25185,6 +25272,7 @@ impl SessionManager {
               filename,
               mime_type: "text/markdown".to_string(),
               content: full_prev_summary,
+              data_base64: None,
             }),
           )
         }
@@ -25201,6 +25289,7 @@ impl SessionManager {
           Some(&stage_inst),
           fallback_stage_inst.as_deref(),
           attachment.as_ref(),
+          &atts,
           0,
           auto_ch.as_ref(),
         )
@@ -25243,6 +25332,7 @@ impl SessionManager {
     raw_user_content: String,
     hop_depth: u8,
     visited: Vec<AccountKey>,
+    atts: Vec<crate::protocol_client::DirectUploadAttachment>,
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
     let stage_hint = if hop_depth > 0 {
@@ -25273,7 +25363,7 @@ impl SessionManager {
         &raw_user_content,
         stage_hint.as_deref(),
         None,
-        None,
+        &atts,
         hop_depth,
         auto_ch.as_ref(),
       )
@@ -25397,6 +25487,7 @@ impl SessionManager {
         let app_h = app.clone();
         let gid = group_id.clone();
         let uid = user_msg_id.clone();
+        let atts = atts.clone();
         tauri::async_runtime::spawn(mgr.run_group_a2a_chain(
           app_h,
           gid,
@@ -25406,6 +25497,7 @@ impl SessionManager {
           relay_prompt,
           next_hop,
           next_visited,
+          atts,
         ));
       }
     }
