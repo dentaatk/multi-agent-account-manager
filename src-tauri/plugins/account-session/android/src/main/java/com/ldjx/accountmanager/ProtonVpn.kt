@@ -2,6 +2,7 @@ package com.ldjx.accountmanager
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.VpnService
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
@@ -18,11 +19,20 @@ object ProtonVpn {
     @Volatile var active = false
 
     fun start(activity: Activity, configText: String): String {
-        val prepare = VpnService.prepare(activity)
-        if (prepare != null) {
-            activity.startActivity(prepare)
-            return "Izinkan VPN dulu, lalu tekan Nyalakan lagi"
+        // Simpan dulu, lalu buka layar izin dari Activity (UI thread).
+        // startActivity(prepare) dari thread latar tidak memunculkan dialog di Android 11.
+        activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
+            .edit().putString("config", configText).apply()
+        if (VpnService.prepare(activity) != null) {
+            activity.runOnUiThread {
+                activity.startActivity(Intent(activity, VpnPermissionActivity::class.java))
+            }
+            return "Izinkan VPN di layar yang muncul"
         }
+        return startNow(activity, configText)
+    }
+
+    fun startNow(activity: Activity, configText: String): String {
         val parsed = Config.parse(BufferedReader(StringReader(configText.trim())))
         // Khusus MusGosip saja: hanya aplikasi ini yang lewat VPN.
         val src = parsed.getInterface()
