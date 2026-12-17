@@ -1,0 +1,29 @@
+name: Android temp
+on: workflow_dispatch
+permissions: { contents: write }
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env: { ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/27.2.12479018 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - run: rustup target add aarch64-linux-android
+      - run: npm ci
+      - run: npm run tauri -- android init --ci
+      - name: Icon + label + versionCode + no-minify
+        run: |
+          python3 scripts/patch-android.py
+          sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/; s/isShrinkResources = true/isShrinkResources = false/' src-tauri/gen/android/app/build.gradle.kts
+          grep -nE 'versionCode|versionName|isMinify|isShrink|android:label|roundIcon' src-tauri/gen/android/app/build.gradle.kts src-tauri/gen/android/app/src/main/AndroidManifest.xml || true
+      - run: npm run tauri -- android build --apk --target aarch64 --ci
+      - name: Upload APK to release (replace asset)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          APK=$(find src-tauri/gen/android -name '*-arm64-release.apk' | head -1)
+          echo "APK=$APK"; ls -lh "$APK"
+          cp "$APK" account-manager-android-arm64-release.apk
+          gh release upload v1.0.0 account-manager-android-arm64-release.apk --clobber
