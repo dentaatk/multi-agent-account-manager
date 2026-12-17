@@ -1,0 +1,22 @@
+name: Temp upload Android APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-arm64-release
+          path: apk
+          github-token: ${{ github.token }}
+          run-id: 50081829816
+      - name: Upload to release v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -R apk
+          gh release upload v1.0.0 apk/*.apk --repo ${{ github.repository }} --clobber
