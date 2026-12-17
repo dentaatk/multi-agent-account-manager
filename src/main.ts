@@ -360,6 +360,13 @@ function saveUnreadCountsMap(): void {
   }
 }
 
+function clampPct(p: number | null | undefined): number | null {
+  return typeof p === "number" && Number.isFinite(p) ? Math.max(0, Math.min(100, Math.round(p))) : null;
+}
+function safeMediaUrl(raw: string): string {
+  const u = (raw || "").trim();
+  return /^(https:\/\/|data:image\/|data:video\/|blob:)/i.test(u) ? u : "";
+}
 function unreadKeyForGroup(groupId: string): string {
   return `group:${groupId}`;
 }
@@ -394,6 +401,17 @@ function incrementUnreadForTarget(key: string): void {
 
 function clearUnreadForActiveSelection(state: ManagerSnapshot | null): boolean {
   if (!state) return false;
+  // Prune badge hantu akun/grup yang sudah dihapus
+  const valid = new Set<string>();
+  for (const a of state.accounts ?? []) valid.add(unreadKeyForAccount(a.providerId, a.uuid));
+  for (const g of state.groupChats ?? []) valid.add(unreadKeyForGroup(g.id));
+  const extIds = new Set((state.externalAgents ?? []).map((e) => e.id));
+  let pruned = false;
+  for (const k of Object.keys(unreadCountsMap)) {
+    const isExt = k.startsWith("acc:") && extIds.has(k.split(":").slice(2).join(":"));
+    if (!valid.has(k) && !isExt) { delete unreadCountsMap[k]; pruned = true; }
+  }
+  if (pruned) saveUnreadCountsMap();
   if (viewMode === "groups" && state.activeGroupId) {
     return clearUnreadForTarget(unreadKeyForGroup(state.activeGroupId));
   }
@@ -1740,12 +1758,12 @@ function buildSidebarQuotaSummary(
     const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
     if (extraIsCap) {
       const primaryPct =
-        typeof d.planUsedPercent === "number"
-          ? Math.max(0, Math.min(100, d.planUsedPercent))
+        clampPct(d.planUsedPercent) !== null
+          ? (clampPct(d.planUsedPercent) ?? 0)
           : null;
       const secondaryPct =
-        typeof d.extraUsedPercent === "number"
-          ? Math.max(0, Math.min(100, d.extraUsedPercent))
+        clampPct(d.extraUsedPercent) !== null
+          ? (clampPct(d.extraUsedPercent) ?? 0)
           : null;
       const primaryKey = /5小时|5h/i.test(d.planLabel) ? "5h {0}%" : "日 {0}%";
       const secondaryKey = /周|weekly/i.test(d.extraLabel || "") ? "周 {0}%" : "月 {0}%";
@@ -1768,8 +1786,8 @@ function buildSidebarQuotaSummary(
     if (quotaState.status === "extra") {
       const shortExtra = formatShortExtraText(d, quotaState.extraDepleted) || t("用额外");
       const extraPct =
-        typeof d.extraUsedPercent === "number"
-          ? Math.max(0, Math.min(100, d.extraUsedPercent))
+        clampPct(d.extraUsedPercent) !== null
+          ? (clampPct(d.extraUsedPercent) ?? 0)
           : null;
       return {
         tone: "extra",
@@ -1782,8 +1800,8 @@ function buildSidebarQuotaSummary(
       };
     }
 
-    if (typeof d.planUsedPercent === "number") {
-      const usedPct = Math.max(0, Math.min(100, d.planUsedPercent));
+    if (clampPct(d.planUsedPercent) !== null) {
+      const usedPct = (clampPct(d.planUsedPercent) ?? 0);
       const hasUsableExtra =
         Boolean(d.extraLabel || d.extraValue || d.extraUsedPercent !== null) &&
         !quotaState.extraDepleted;
@@ -3576,17 +3594,17 @@ function scoreAccountAvailability(
     const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
     if (q.status === "extra") {
       const extraRem =
-        typeof d.extraUsedPercent === "number" ? Math.max(0, 100 - d.extraUsedPercent) : 50;
+        clampPct(d.extraUsedPercent) !== null ? Math.max(0, 100 - (clampPct(d.extraUsedPercent) ?? 0)) : 50;
       return { tier: 2, score: 200 + extraRem, available: true };
     }
     let rem =
-      typeof d.planUsedPercent === "number"
-        ? Math.max(0, 100 - d.planUsedPercent)
+      clampPct(d.planUsedPercent) !== null
+        ? Math.max(0, 100 - (clampPct(d.planUsedPercent) ?? 0))
         : typeof acc.quotaPercent === "number"
           ? acc.quotaPercent
           : 50;
-    if (extraIsCap && typeof d.extraUsedPercent === "number") {
-      rem = Math.min(rem, Math.max(0, 100 - d.extraUsedPercent));
+    if (extraIsCap && clampPct(d.extraUsedPercent) !== null) {
+      rem = Math.min(rem, Math.max(0, 100 - (clampPct(d.extraUsedPercent) ?? 0)));
     }
     return { tier: q.status === "low" ? 3 : 5, score: rem, available: true };
   }
@@ -6953,6 +6971,9 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
 
 
 let accountInfoPopup: { providerId: string; uuid: string } | null = null;
+let suppressClickUntil = 0;
+let suppressListenerInstalled = false;
+let ramFreeBusy = false;
 let ramFreeResult = "";
 
 function renderAccountInfoPopup(state: ManagerSnapshot): string {
@@ -6965,16 +6986,16 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
   const d = acc.quotaDetail;
   const av = resolveAccountAvatarUrl(acc);
   const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
-  const row = (label: string, value: string, sub: string | null, pct: number | null) => `
+  const row = (label: string, value: string, sub: string | null, pctRaw: number | null) => { const pct = clampPct(pctRaw); return `
     <div class="acc-info-quota">
       <div class="acc-info-quota-top"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>
       ${pct !== null ? `<div class="acc-info-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>` : ""}
       ${sub ? `<div class="acc-info-sub">${escapeHtml(sub)}</div>` : ""}
-    </div>`;
+    </div>`; };
   const quotaHtml = d
-    ? row(d.planLabel || "Weekly", typeof d.planUsedPercent === "number" ? `${d.planUsedPercent}% terpakai` : d.planValue, d.planSubtext, d.planUsedPercent) +
+    ? row(d.planLabel || "Weekly", clampPct(d.planUsedPercent) !== null ? `${clampPct(d.planUsedPercent) ?? 0}% terpakai` : d.planValue, d.planSubtext, d.planUsedPercent) +
       (d.extraLabel || d.extraValue
-        ? row(d.extraLabel || "Additional", typeof d.extraUsedPercent === "number" ? `${d.extraUsedPercent}% terpakai` : d.extraValue || "", d.extraSubtext, d.extraUsedPercent)
+        ? row(d.extraLabel || "Additional", clampPct(d.extraUsedPercent) !== null ? `${clampPct(d.extraUsedPercent) ?? 0}% terpakai` : d.extraValue || "", d.extraSubtext, d.extraUsedPercent)
         : "")
     : acc.quotaText
       ? `<div class="acc-info-sub">${escapeHtml(acc.quotaText)}</div>`
@@ -7193,7 +7214,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                         ${userMedia
                           .map((m) =>
                             m.kind === "image" && m.url
-                              ? `<img class="direct-user-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />`
+                              ? `<img class="direct-user-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />`
                               : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`
                           )
                           .join("")}
@@ -7232,12 +7253,12 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                       ${mediaItems
                         .map((m) => {
                           if (m.kind === "image") {
-                            return `<a class="group-media-img-link" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer"><img class="group-media-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
+                            return `<a class="group-media-img-link" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer"><img class="group-media-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
                           }
                           if (m.kind === "video") {
-                            return `<video class="group-media-video" src="${escapeHtml(m.url)}" controls preload="metadata"></video>`;
+                            return `<video class="group-media-video" src="${escapeHtml(safeMediaUrl(m.url))}" controls preload="metadata"></video>`;
                           }
-                          return `<a class="group-media-file" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
+                          return `<a class="group-media-file" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
                         })
                         .join("")}
                     </div>`
@@ -8724,7 +8745,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       .map(escapeHtml)
                       .join(" · @")}</div>`
                   : "";
-              const userMediaHtml = (msg.media ?? []).length > 0 ? `<div class="direct-user-media">${(msg.media ?? []).map((m) => m.kind === "image" && m.url ? `<img class="direct-user-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />` : m.kind === "video" && m.url ? `<video class="group-media-video" src="${escapeHtml(m.url)}" controls preload="metadata"></video>` : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`).join("")}</div>` : "";
+              const userMediaHtml = (msg.media ?? []).length > 0 ? `<div class="direct-user-media">${(msg.media ?? []).map((m) => m.kind === "image" && m.url ? `<img class="direct-user-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />` : m.kind === "video" && m.url ? `<video class="group-media-video" src="${escapeHtml(safeMediaUrl(m.url))}" controls preload="metadata"></video>` : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`).join("")}</div>` : "";
               return `
                 ${timeDividerHtml}
                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
@@ -8775,12 +8796,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                     ${mediaItems
                       .map((m) => {
                         if (m.kind === "image") {
-                          return `<a class="group-media-img-link" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(m.name || t("点击查看大图"))}"><img class="group-media-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
+                          return `<a class="group-media-img-link" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(m.name || t("点击查看大图"))}"><img class="group-media-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
                         }
                         if (m.kind === "video") {
-                          return `<video class="group-media-video" src="${escapeHtml(m.url)}" controls preload="metadata"></video>`;
+                          return `<video class="group-media-video" src="${escapeHtml(safeMediaUrl(m.url))}" controls preload="metadata"></video>`;
                         }
-                        return `<a class="group-media-file" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
+                        return `<a class="group-media-file" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
                       })
                       .join("")}
                   </div>`
@@ -11586,21 +11607,32 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   // muse-multi + muse-king: tekan lama kartu akun -> popup token
   {
     let pressTimer: number | null = null;
-    let suppressClickUntil = 0;
-    document.addEventListener("click", (ev) => {
-      if (Date.now() < suppressClickUntil) { ev.stopPropagation(); ev.preventDefault(); }
-    }, true);
+    if (!suppressListenerInstalled) {
+      suppressListenerInstalled = true;
+      document.addEventListener("click", (ev) => {
+        if (Date.now() < suppressClickUntil) { ev.stopPropagation(); ev.preventDefault(); }
+      }, true);
+    }
     document.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
       const openPopup = () => {
         const uuid = row.dataset.switchUuid;
         if (!uuid) return;
-        suppressClickUntil = Date.now() + 700;
+        suppressClickUntil = Date.now() + 1500;
         accountInfoPopup = { providerId: resolveElementProviderId(row, provider.id), uuid };
         render();
       };
       row.addEventListener("pointerdown", (ev) => {
         if ((ev.target as HTMLElement).closest("button")) return;
+        const sx = ev.clientX, sy = ev.clientY;
         pressTimer = window.setTimeout(openPopup, 550);
+        const cancelOnMove = (mv: PointerEvent) => {
+          if (Math.abs(mv.clientX - sx) + Math.abs(mv.clientY - sy) > 10) {
+            if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+            row.removeEventListener("pointermove", cancelOnMove);
+          }
+        };
+        row.addEventListener("pointermove", cancelOnMove);
+        row.addEventListener("pointerup", () => row.removeEventListener("pointermove", cancelOnMove), { once: true });
       });
       ["pointerup", "pointercancel", "pointerleave"].forEach((n) =>
         row.addEventListener(n, () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } })
@@ -11632,13 +11664,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!file || !accountInfoPopup) return;
       const target = { ...accountInfoPopup };
       try {
+        if (file.size > 10 * 1024 * 1024) throw new Error("Foto lebih dari 10MB, pilih yang lebih kecil");
         const bmp = await createImageBitmap(file);
+        if (bmp.width > 4096 || bmp.height > 4096) { bmp.close(); throw new Error("Foto terlalu besar (maks 4096px)"); }
         const size = 160;
         const canvas = document.createElement("canvas");
         canvas.width = size; canvas.height = size;
         const ctx = canvas.getContext("2d")!;
         const side = Math.min(bmp.width, bmp.height);
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, size, size);
         ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+        bmp.close();
         const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
         await callCommand("set_account_avatar", { ...target, avatarUrl: dataUrl });
       } catch (e) {
@@ -11646,13 +11682,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     });
     document.querySelector("#ram-free-btn")?.addEventListener("click", async (ev) => {
+      if (ramFreeBusy) return;
+      ramFreeBusy = true;
       const btn = ev.currentTarget as HTMLButtonElement;
       btn.disabled = true; btn.textContent = "Membebaskan...";
       try {
         const r = await invoke<{ warmClosed: number; message: string }>("free_ram");
         ramFreeResult = r.message;
-        snapshot = await invoke<ManagerSnapshot>("get_manager_state");
       } catch (e) { ramFreeResult = String(e); }
+      finally { ramFreeBusy = false; }
       render();
     });
   }
@@ -11666,7 +11704,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       let vpnBusy=false;
       const onBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-on");
       const offBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-off");
-      const cekVpn=()=>{ if(vpnBusy) return; invoke<{active:boolean;verified?:boolean;config?:string;message?:string}>("vpn_status").then((r)=>{ if(r.config && !ta.value) ta.value=r.config; if(!vpnBusy) st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); }; cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
+      const cekVpn=()=>{ if(vpnBusy) return; invoke<{active:boolean;verified?:boolean;hasConfig?:boolean;message?:string}>("vpn_status").then((r)=>{ if(r.hasConfig && !ta.value) ta.placeholder="Config tersimpan (disembunyikan demi keamanan). Tempel config baru untuk mengganti."; if(!vpnBusy) st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); }; cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
       onBtn?.addEventListener("click", async () => {
         if(vpnBusy) return; vpnBusy=true; onBtn.disabled=true; if(offBtn) offBtn.disabled=true;
         st.textContent = "Menyalakan VPN...";
@@ -13148,6 +13186,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-rename-uuid]").forEach((btn) => {
     btn.addEventListener("click", async (ev) => {
       ev.stopPropagation();
+      accountInfoPopup = null;
       const uuid = btn.dataset.renameUuid;
       const targetPid = resolveElementProviderId(btn, provider.id);
       const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);

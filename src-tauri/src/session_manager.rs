@@ -5557,19 +5557,30 @@ impl SessionManager {
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
     if let Some(pool_id) = account.proxy_pool_id.as_deref() {
-      if let Some((_, candidates, active_idx, pinned)) = Self::resolve_account_pool_route_candidates(
+      // Fail-closed: pool diset tapi hilang/kosong = error keras,
+      // JANGAN jatuh ke direct (IP asli + cookie bocor).
+      let pool_route = Self::resolve_account_pool_route_candidates(
         store,
         pool_id,
         &account.uuid,
         account.provider_id.as_str(),
         Some(&account.alias),
         account.proxy_pool_node_id.as_deref(),
-      )? {
-        let urls = candidates.into_iter().map(|(_, _, u)| u).collect();
-        let preferred_idx = if pinned { Some(active_idx) } else { None };
-        let local_url =
-          crate::proxy_bridge::resolve_pool_http_proxy(&account.uuid, pool_id, urls, preferred_idx)?;
-        return Ok(Some(local_url));
+      )?;
+      match pool_route {
+        Some((_, candidates, active_idx, pinned)) => {
+          let urls = candidates.into_iter().map(|(_, _, u)| u).collect();
+          let preferred_idx = if pinned { Some(active_idx) } else { None };
+          let local_url =
+            crate::proxy_bridge::resolve_pool_http_proxy(&account.uuid, pool_id, urls, preferred_idx)?;
+          return Ok(Some(local_url));
+        }
+        None => {
+          return Err(
+            "Pool proxy akun tidak ditemukan/kosong/semua node mati. Koneksi diblokir agar IP asli tidak bocor; perbaiki pool atau lepas proxy akun."
+              .to_string(),
+          );
+        }
       }
     }
     let resolved_single = platform::resolve_proxy_url_template(
@@ -5583,8 +5594,15 @@ impl SessionManager {
       && !resolved_single.trim().is_empty()
       && store.settings.relay_proxy.enabled
     {
-      if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
-        return Ok(Some(chained));
+      match crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
+        Some(chained) => return Ok(Some(chained)),
+        // Fail-closed: relay wajib tapi belum siap = blokir, jangan bypass.
+        None => {
+          return Err(
+            "Relay proxy akun belum siap. Koneksi diblokir agar rute tidak bocor; tunggu sebentar lalu coba lagi."
+              .to_string(),
+          );
+        }
       }
     }
     platform::parse_account_proxy(&resolved_single)

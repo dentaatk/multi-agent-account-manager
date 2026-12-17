@@ -1955,6 +1955,10 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
       .map_err(|e| format!("Gagal menyinkronkan file konfigurasi sementara: {e}"))?;
   }
 
+  // Backup bergilir sebelum menimpa: accounts.json.bak (versi sebelumnya)
+  if path.exists() {
+    let _ = fs::copy(path, path.with_file_name("accounts.json.bak"));
+  }
   fs::rename(&tmp_path, path).map_err(|e| {
     let _ = fs::remove_file(&tmp_path);
     format!("Gagal mengganti accounts.json secara atomik: {e}")
@@ -1984,10 +1988,21 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
   let parsed: Value = match serde_json::from_str(&raw) {
     Ok(v) => v,
     Err(_) => {
+      // Karantina file korup: JANGAN biarkan save berikutnya menimpanya
+      // permanen (akun masih bisa diselamatkan manual dari file ini).
+      let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+      let quarantine = path.with_file_name(format!("accounts.json.corrupt-{ts}"));
+      let _ = fs::rename(path, &quarantine);
       return LoadedAccountsStore {
         store: AccountsStoreFile::default(),
         conflicts: Vec::new(),
-        startup_notice: Some("Konfigurasi accounts.json lokal rusak; kembali ke halaman pengelolaan".to_string()),
+        startup_notice: Some(format!(
+          "Konfigurasi accounts.json rusak; file lama diamankan sebagai {} dan tidak ditimpa. Mulai dari kosong atau pulihkan file itu manual.",
+          quarantine.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+        )),
       };
     }
   };

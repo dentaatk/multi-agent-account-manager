@@ -1170,7 +1170,9 @@ class AccountWebActivity : AppCompatActivity() {
         cancelPendingWebPermissionRequest()
         releaseSessionViews()
         clearAndroidProxyOverride()
-        downloadExecutor.shutdownNow()
+        // Jangan shutdownNow: unduhan internal harus selesai masuk folder
+        // Download walau layar akun ditutup/pindah akun.
+        downloadExecutor.shutdown()
         AccountSessionCoordinator.detachActivity(this)
         if (!closingFromManager && isFinishing && spec != null) {
             AccountSessionCoordinator.emitActivityClosed(spec.switchSeq, spec.viewInstanceId)
@@ -1276,17 +1278,39 @@ class AccountWebActivity : AppCompatActivity() {
                 ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER
             })
             accountCardsRow.addView(card)
+            if (active) {
+                val target = card
+                accountCardsRow.post {
+                    (accountCardsRow.parent as? android.widget.HorizontalScrollView)
+                        ?.smoothScrollTo(maxOf(0, target.left - dp(16)), 0)
+                }
+            }
         }
         updateBalloon(spec)
     }
 
+    private val avatarCache = HashMap<String, Bitmap?>()
     private fun avatarBitmap(url: String?): Bitmap? {
         if (url.isNullOrBlank() || !url.startsWith("data:image/")) return null
-        return try {
+        val key = url.hashCode().toString() + ":" + url.length
+        if (avatarCache.containsKey(key)) return avatarCache[key]
+        val bmp = try {
             val b64 = url.substringAfter(",", "")
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (b64.length > 2_000_000) null else {
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 128 || bounds.outHeight / sample > 128) sample *= 2
+                BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                )
+            }
         } catch (t: Throwable) { null }
+        if (avatarCache.size > 32) avatarCache.clear()
+        avatarCache[key] = bmp
+        return bmp
     }
 
     private fun avatarView(url: String?, alias: String, sizeDp: Int): View {
@@ -1612,6 +1636,7 @@ class AccountWebActivity : AppCompatActivity() {
         balloonName = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 12f; maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(120)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(7) }
         }
         balloon = LinearLayout(this).apply {
@@ -1629,23 +1654,33 @@ class AccountWebActivity : AppCompatActivity() {
             addView(balloonAvatar, LinearLayout.LayoutParams(dp(30), dp(30)))
             addView(balloonName)
             var downX = 0f; var downY = 0f; var startX = 0f; var startY = 0f; var moved = false
+            var downAt = 0L
             setOnTouchListener { v, ev ->
                 when (ev.action) {
-                    MotionEvent.ACTION_DOWN -> { downX = ev.rawX; downY = ev.rawY; startX = v.x; startY = v.y; moved = false; true }
+                    MotionEvent.ACTION_DOWN -> { downX = ev.rawX; downY = ev.rawY; startX = v.x; startY = v.y; moved = false; downAt = System.currentTimeMillis(); true }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = ev.rawX - downX; val dy = ev.rawY - downY
                         if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(10)) moved = true
-                        if (moved) { v.x = startX + dx; v.y = startY + dy }
+                        if (moved) {
+                            val parentW = (v.parent as? View)?.width ?: v.width
+                            val parentH = (v.parent as? View)?.height ?: v.height
+                            v.x = (startX + dx).coerceIn(0f, maxOf(0f, (parentW - v.width).toFloat()))
+                            v.y = (startY + dy).coerceIn(0f, maxOf(0f, (parentH - v.height).toFloat()))
+                        }
                         true
                     }
-                    MotionEvent.ACTION_UP -> { if (!moved) showAccountSwitcher(); true }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) {
+                            if (System.currentTimeMillis() - downAt >= 600) {
+                                visibility = View.GONE
+                                Toast.makeText(this@AccountWebActivity, "Balloon disembunyikan. Buka ulang akun untuk memunculkan lagi.", Toast.LENGTH_LONG).show()
+                            } else showAccountSwitcher()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> true
                     else -> false
                 }
-            }
-            setOnLongClickListener {
-                visibility = View.GONE
-                Toast.makeText(this@AccountWebActivity, "Balloon disembunyikan. Buka ulang akun untuk memunculkan lagi.", Toast.LENGTH_LONG).show()
-                true
             }
         }
         root.addView(column)
@@ -1921,7 +1956,11 @@ class AccountWebActivity : AppCompatActivity() {
                 ),
             )
             val restoredUrl = cached?.url
-            applyAndroidProxyIfNeeded(spec.proxyUrl) {
+            applyAndroidProxyIfNeeded(spec.proxyUrl, onError = { msg ->
+                AccountSessionCoordinator.emitSessionFailed(spec.switchSeq, spec.viewInstanceId, msg)
+                closingFromManager = true
+                finish()
+            }) {
                 if (isDestroyed || isFinishing || currentSpec !== spec) return@applyAndroidProxyIfNeeded
                 if (restoredUrl == null) {
                     created.loadUrl(spec.entryUrl)
@@ -1961,10 +2000,20 @@ class AccountWebActivity : AppCompatActivity() {
             lower.startsWith("socks5://")
     }
 
-    private fun applyAndroidProxyIfNeeded(proxyUrl: String?, onReady: () -> Unit) {
+    private fun applyAndroidProxyIfNeeded(
+        proxyUrl: String?,
+        onError: (String) -> Unit = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() },
+        onReady: () -> Unit,
+    ) {
         val cleaned = proxyUrl?.trim()?.trimEnd('/').orEmpty()
+        if (cleaned.isNotEmpty() && !isSupportedAndroidProxyRule(cleaned)) {
+            onError("Proxy akun tidak didukung Android (mis. pakai username/password). Pemuatan diblokir agar IP asli tidak bocor.")
+            return
+        }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            onReady()
+            if (cleaned.isNotEmpty()) {
+                onError("WebView perangkat tidak mendukung proxy. Pemuatan diblokir agar IP asli tidak bocor.")
+            } else onReady()
             return
         }
         val executor = java.util.concurrent.Executor { r -> uiHandler.post(r) }
@@ -1986,9 +2035,11 @@ class AccountWebActivity : AppCompatActivity() {
             } else {
                 onReady()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
             proxyOverrideApplied = false
-            onReady()
+            if (cleaned.isNotEmpty()) {
+                onError("Proxy gagal dipasang: ${t.message ?: t.javaClass.simpleName}. Pemuatan diblokir agar IP asli tidak bocor.")
+            } else onReady()
         }
     }
 
@@ -2559,7 +2610,21 @@ class AccountWebActivity : AppCompatActivity() {
                 // terlihat di notifikasi, jalan terus walau pindah aplikasi.
                 // Kalau proxy/VPN aktif, unduh internal agar rute tidak bocor.
                 val cookieHeader = runCatching { profileCookies?.getCookie(url) }.getOrNull()
-                if (spec.proxyUrl.isNullOrBlank() && !ProtonVpn.active &&
+                if (url.startsWith("http://", ignoreCase = true) && !cookieHeader.isNullOrBlank()) {
+                    showDownloadStatus(
+                        AccountSessionLanguage.text(
+                            "Unduhan HTTP tidak aman diblokir agar cookie login tidak bocor",
+                            "Insecure HTTP download blocked to protect login cookies",
+                        ),
+                        canOpen = false, showDir = false, isError = true, autoHide = true,
+                    )
+                    return
+                }
+                // DownloadManager = proses sistem di luar VPN per-app dan cookie
+                // akan tersimpan di database sistem: hanya untuk unduhan publik
+                // HTTPS tanpa cookie, tanpa proxy, VPN mati.
+                if (url.startsWith("https://", ignoreCase = true) && cookieHeader.isNullOrBlank() &&
+                    spec.proxyUrl.isNullOrBlank() && !ProtonVpn.active &&
                     enqueueSystemDownload(url, initialName, mimeType, effectiveUa, refererUrl, cookieHeader)
                 ) {
                     showDownloadStatus(
@@ -2642,17 +2707,22 @@ class AccountWebActivity : AppCompatActivity() {
     private fun resolveJavaNetProxy(proxyUrl: String?): Proxy? {
         val cleaned = proxyUrl?.trim().orEmpty()
         if (cleaned.isEmpty()) return null
-        return runCatching {
-            val u = Uri.parse(cleaned)
-            val scheme = u.scheme?.lowercase().orEmpty()
-            val host = u.host?.takeIf { it.isNotBlank() } ?: return@runCatching null
-            val port = if (u.port > 0) u.port else return@runCatching null
-            when (scheme) {
-                "http", "https" -> Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
-                "socks", "socks4", "socks5" -> Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
-                else -> null
-            }
-        }.getOrNull()
+        // Fail-closed: proxy diset tapi tidak valid = unduhan gagal,
+        // JANGAN diam-diam direct (IP asli bocor).
+        val u = Uri.parse(cleaned)
+        if (!u.userInfo.isNullOrBlank()) {
+            throw IllegalArgumentException("Proxy ber-username/password belum didukung unduhan internal; unduhan dibatalkan agar IP asli tidak bocor")
+        }
+        val scheme = u.scheme?.lowercase().orEmpty()
+        val host = u.host?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Alamat proxy akun tidak valid; unduhan dibatalkan agar IP asli tidak bocor")
+        val port = if (u.port > 0) u.port
+            else throw IllegalArgumentException("Port proxy akun tidak valid; unduhan dibatalkan agar IP asli tidak bocor")
+        return when (scheme) {
+            "http", "https" -> Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+            "socks", "socks4", "socks5" -> Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
+            else -> throw IllegalArgumentException("Jenis proxy akun tidak didukung; unduhan dibatalkan agar IP asli tidak bocor")
+        }
     }
 
     private fun startHttpDownload(
@@ -2665,7 +2735,15 @@ class AccountWebActivity : AppCompatActivity() {
         refererUrl: String?,
         profileCookieManager: android.webkit.CookieManager?,
     ) {
-        val downloadProxy = resolveJavaNetProxy(spec.proxyUrl)
+        val downloadProxy = try {
+            resolveJavaNetProxy(spec.proxyUrl)
+        } catch (t: Throwable) {
+            showDownloadStatus(
+                AccountSessionLanguage.text("Unduhan gagal: ${t.message}", "Download failed: ${t.message}"),
+                canOpen = false, showDir = false, isError = true, autoHide = true,
+            )
+            return
+        }
         showDownloadStatus(
             AccountSessionLanguage.text("Mengunduh: $initialName…", "Downloading $initialName…"),
             canOpen = false, showDir = false, isError = false, autoHide = false,
@@ -2730,10 +2808,15 @@ class AccountWebActivity : AppCompatActivity() {
                     ?: initialName
                 val finalName = sanitizeDownloadFilename(rawName, serverMime)
                 val finalMime = resolveMimeType(finalName, serverMime)
+                val expectedBytes = conn.contentLengthLong
+                var copiedBytes = 0L
                 val saved = conn.inputStream.use { input ->
                     saveStreamToPublicDownloads(finalName, finalMime) { out ->
-                        copyStreamWithCheck(input, out, sessionGen)
+                        copiedBytes = copyStreamWithCheck(input, out, sessionGen)
                     }
+                }
+                if (expectedBytes > 0 && copiedBytes != expectedBytes) {
+                    throw IllegalStateException("Unduhan terpotong ($copiedBytes dari $expectedBytes byte), coba lagi")
                 }
                 onDownloadCompleted(sessionGen, saved)
             } catch (t: Throwable) {
@@ -2822,6 +2905,7 @@ class AccountWebActivity : AppCompatActivity() {
                   const res = await fetch(blobUrl);
                   if (!res.ok) throw new Error('HTTP ' + res.status);
                   const blob = await res.blob();
+                  if (blob.size > 256 * 1024 * 1024) throw new Error('File melebihi batas ukuran 256MB');
                   const mime = blob.type || '';
                   bridge.beginBlobDownload(token, hintName, mime);
                   const chunkSize = 384 * 1024;
@@ -3006,17 +3090,26 @@ class AccountWebActivity : AppCompatActivity() {
         }
     }
 
-    private fun copyStreamWithCheck(input: InputStream, output: OutputStream, sessionGen: Long) {
+    // Unduhan SENGAJA lepas dari generation sesi: pindah akun/back tidak
+    // boleh membunuh unduhan yang sedang jalan (file harus tetap masuk
+    // folder Download). sessionGen hanya untuk banner.
+    private fun copyStreamWithCheck(input: InputStream, output: OutputStream, sessionGen: Long): Long {
         val buf = ByteArray(16 * 1024)
+        var total = 0L
         while (true) {
-            if (Thread.currentThread().isInterrupted || sessionGen != activeSessionGeneration.get()) {
-                throw InterruptedException("Sesi telah beralih")
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedException("Unduhan dibatalkan")
             }
             val n = input.read(buf)
             if (n <= 0) break
             output.write(buf, 0, n)
+            total += n
+            if (total > MAX_BLOB_DOWNLOAD_BYTES * 4) {
+                throw IllegalStateException("File melebihi batas ukuran 1GB")
+            }
         }
         output.flush()
+        return total
     }
 
     private fun saveStreamToPublicDownloads(
@@ -3042,7 +3135,10 @@ class AccountWebActivity : AppCompatActivity() {
                 val doneValues = ContentValues().apply {
                     put(MediaStore.Downloads.IS_PENDING, 0)
                 }
-                runCatching { resolver.update(itemUri, doneValues, null, null) }
+                val updated = resolver.update(itemUri, doneValues, null, null)
+                if (updated <= 0) {
+                    throw IllegalStateException("File tersimpan tapi tidak muncul di file manager (IS_PENDING gagal dilepas)")
+                }
                 val actualName = runCatching {
                     resolver.query(itemUri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { cursor ->
@@ -3121,7 +3217,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun onDownloadCompleted(sessionGen: Long, saved: SavedDownloadResult) {
         uiHandler.post {
-            if (isFinishing || isDestroyed || sessionGen != activeSessionGeneration.get()) return@post
+            if (isFinishing || isDestroyed) return@post
             lastDownloadedUri = saved.openUri
             lastDownloadedMime = saved.mimeType
             lastDownloadedFallbackDir = saved.fallbackDir
@@ -3142,7 +3238,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun onDownloadFailed(sessionGen: Long, reason: String) {
         uiHandler.post {
-            if (isFinishing || isDestroyed || sessionGen != activeSessionGeneration.get()) return@post
+            if (isFinishing || isDestroyed) return@post
             lastDownloadedUri = null
             showDownloadStatus(
                 text = AccountSessionLanguage.text("Unduhan gagal: $reason", "Download failed: $reason"),

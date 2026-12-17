@@ -198,7 +198,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             put("active", ProtonVpn.realActive(activity))
             put("verified", ProtonVpn.rxBytes(activity) > 0)
             put("message", ProtonVpn.statusText(activity))
-            put("config", ProtonVpn.savedConfig(activity))
+            put("hasConfig", ProtonVpn.savedConfig(activity).isNotBlank())
         })
     }
 
@@ -740,13 +740,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
             val targetFile = File(updatesDir, safeName)
             val partFile = File(updatesDir, "$safeName.part")
-            val expectedSha = args.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-
             try {
-                val canReuse = targetFile.exists() && targetFile.length() > 0L && (
-                    (expectedSha != null && computeSha256Hex(targetFile) == expectedSha) ||
-                        (expectedSha == null && lastDownloadedUrl == args.url && lastDownloadedPath == targetFile.absolutePath)
-                )
+                val expectedSha = args.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                    ?: throw IllegalStateException("Pembaruan ditolak: SHA-256 paket tidak ada, tidak aman dipasang. Unduh manual dari halaman rilis resmi.")
+                val canReuse = targetFile.exists() && targetFile.length() > 0L &&
+                    computeSha256Hex(targetFile) == expectedSha
 
                 if (!canReuse) {
                     AccountSessionCoordinator.emitUpdateProgress(

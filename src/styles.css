@@ -1733,7 +1733,10 @@ body,
 }
 
 .mobile-shell .group-composer-hint {
-  display: none;
+  display: block;
+  font-size: 12px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
 }
 
 .mobile-shell .group-input-row {

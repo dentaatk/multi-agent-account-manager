@@ -164,9 +164,8 @@ fn is_allowed_github_host(host: &str) -> bool {
   let lower = host.to_ascii_lowercase();
   lower == "update.gmblh.online"
     || lower == "github.com"
-    || lower.ends_with(".github.com")
-    || lower == "githubusercontent.com"
-    || lower.ends_with(".githubusercontent.com")
+    || lower == "objects.githubusercontent.com"
+    || lower == "release-assets.githubusercontent.com"
 }
 
 fn validate_download_url(raw: &str) -> Result<Url, String> {
@@ -177,6 +176,12 @@ fn validate_download_url(raw: &str) -> Result<Url, String> {
   let host = parsed.host_str().ok_or_else(|| "Alamat pembaruan tidak memiliki nama host".to_string())?;
   if !is_allowed_github_host(host) {
     return Err(format!("Host sumber pembaruan tidak didukung: {host}"));
+  }
+  // Pin repo resmi: github.com hanya boleh path repo MusGosip.
+  if host.eq_ignore_ascii_case("github.com")
+    && !parsed.path().starts_with("/dentaatk/multi-agent-account-manager/")
+  {
+    return Err("Paket pembaruan hanya boleh dari repo resmi MusGosip".to_string());
   }
   Ok(parsed)
 }
@@ -830,6 +835,13 @@ pub async fn download_and_install_update(
   req: InstallUpdateRequest,
 ) -> Result<InstallUpdateOutcome, String> {
   let validated_url = validate_download_url(&req.download_url)?;
+  // SHA-256 wajib: tanpa itu paket tidak bisa diverifikasi, tolak.
+  if extract_sha256_digest(req.sha256.as_deref()).is_none() {
+    return Err(
+      "Pembaruan ditolak: SHA-256 paket tidak ada/tidak valid, tidak aman dipasang. Unduh manual dari halaman rilis resmi."
+        .to_string(),
+    );
+  }
   let _guard = UpdateLockGuard::try_acquire()?;
   let current_version = app.package_info().version.to_string();
   let user_agent = format!("multi-agent-account-manager/{current_version}");
