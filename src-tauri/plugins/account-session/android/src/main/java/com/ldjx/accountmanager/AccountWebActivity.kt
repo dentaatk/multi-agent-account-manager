@@ -126,7 +126,10 @@ class AccountWebActivity : AppCompatActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var identityProbeRunnable: Runnable? = null
     private var probeAwaitingConfirm: Boolean = false
-    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    // Paralel: satu unduhan lambat (VPN/4G) tidak boleh memblokir unduhan lain
+    // di antrean satu jalur (banner terlihat macet padahal antre).
+    private val downloadExecutor = Executors.newFixedThreadPool(3)
+    private val activeDownloadKeys = java.util.Collections.synchronizedSet(HashSet<String>())
     private val activeSessionGeneration = AtomicLong(1L)
     private val blobLock = Any()
     private val pendingBlobTokens = HashMap<String, BlobInitMeta>()
@@ -142,6 +145,7 @@ class AccountWebActivity : AppCompatActivity() {
         val generation: Long,
         val defaultName: String,
         val fallbackMime: String,
+        val dedupeKey: String? = null,
     )
 
     private data class BlobTransferSession(
@@ -153,6 +157,8 @@ class AccountWebActivity : AppCompatActivity() {
         var mimeType: String,
         var hintName: String,
         var totalBytes: Long = 0L,
+        var expectedBytes: Long = 0L,
+        val dedupeKey: String? = null,
     )
 
     private data class SavedDownloadResult(
@@ -541,6 +547,23 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 if (!window.__maamDownloadNameHooked) {
                   window.__maamDownloadNameHooked = true;
+                  // Banyak situs (ChatGPT dll) langsung revokeObjectURL setelah
+                  // klik unduh. Unduhan blob kita dibaca async lewat bridge,
+                  // jadi tunda revoke blob yang baru diklik agar tidak hilang
+                  // sebelum sempat dibaca (banner macet/gagal diam-diam).
+                  try {
+                    const origRevoke = URL.revokeObjectURL.bind(URL);
+                    URL.revokeObjectURL = function(u) {
+                      try {
+                        const last = window.__maamLastDownload;
+                        if (last && last.url === u && Date.now() - last.ts < 120000) {
+                          setTimeout(() => { try { origRevoke(u); } catch (_) {} }, 120000);
+                          return;
+                        }
+                      } catch (_) {}
+                      return origRevoke(u);
+                    };
+                  } catch (_) {}
                   document.addEventListener('click', (ev) => {
                     try {
                       const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
@@ -2515,6 +2538,11 @@ class AccountWebActivity : AppCompatActivity() {
                             "https://*.cue.im",
                             "https://manus.im",
                             "https://*.manus.im",
+                            "https://chatgpt.com",
+                            "https://*.chatgpt.com",
+                            "https://*.openai.com",
+                            "https://doubao.com",
+                            "https://*.doubao.com",
                         ),
                     )
                 }
@@ -2644,6 +2672,23 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         val gen = activeSessionGeneration.get()
+        // Ketuk berulang saat unduhan sama masih jalan: jangan antre dobel,
+        // beri tahu masih mengunduh (bukan macet).
+        val dedupeKey = when {
+            url.startsWith("blob:", ignoreCase = true) -> "blob:$url"
+            url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true) -> "http:$url"
+            else -> null
+        }
+        if (dedupeKey != null && !activeDownloadKeys.add(dedupeKey)) {
+            showDownloadStatus(
+                AccountSessionLanguage.text(
+                    "Masih mengunduh, tunggu sampai selesai ya bro",
+                    "Still downloading, please wait",
+                ),
+                canOpen = false, showDir = false, isError = false, autoHide = true,
+            )
+            return
+        }
         if (isPopup && popupOverlayRoot.visibility != View.VISIBLE && !url.startsWith("blob:", ignoreCase = true)) {
             destroyPopupWebView()
         }
@@ -2653,7 +2698,7 @@ class AccountWebActivity : AppCompatActivity() {
                     parseContentDispositionFilename(contentDisposition),
                     mimeType,
                 )
-                startBlobDownload(view, gen, url, defaultName, mimeType, isPopup)
+                startBlobDownload(view, gen, url, defaultName, mimeType, isPopup, dedupeKey)
             }
             url.startsWith("data:", ignoreCase = true) -> {
                 startDataDownload(gen, url, contentDisposition, mimeType)
@@ -2704,6 +2749,7 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 startHttpDownload(
+                    dedupeKey = dedupeKey,
                     sessionGen = gen,
                     spec = spec,
                     rawUrl = url,
@@ -2802,6 +2848,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun startHttpDownload(
+        dedupeKey: String?,
         sessionGen: Long,
         spec: AndroidAccountSessionSpec,
         rawUrl: String,
@@ -2814,6 +2861,7 @@ class AccountWebActivity : AppCompatActivity() {
         val downloadProxy = try {
             resolveJavaNetProxy(spec.proxyUrl)
         } catch (t: Throwable) {
+            dedupeKey?.let { activeDownloadKeys.remove(it) }
             showDownloadStatus(
                 AccountSessionLanguage.text("Unduhan gagal: ${t.message}", "Download failed: ${t.message}"),
                 canOpen = false, showDir = false, isError = true, autoHide = true,
@@ -2889,7 +2937,7 @@ class AccountWebActivity : AppCompatActivity() {
                 val contentEncoding = conn.contentEncoding?.lowercase().orEmpty()
                 val saved = conn.inputStream.use { input ->
                     saveStreamToPublicDownloads(finalName, finalMime) { out ->
-                        copiedBytes = copyStreamWithCheck(input, out, sessionGen)
+                        copiedBytes = copyStreamWithCheck(input, out, sessionGen, finalName, expectedBytes)
                         // Cek SEBELUM file dipublikasi ke galeri/Downloads:
                         // file terpotong tidak boleh tertinggal sebagai file rusak.
                         if (expectedBytes > 0 && copiedBytes != expectedBytes &&
@@ -2903,6 +2951,7 @@ class AccountWebActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 onDownloadFailed(sessionGen, t.message ?: "Unduhan jaringan gagal")
             } finally {
+                dedupeKey?.let { activeDownloadKeys.remove(it) }
                 conn?.disconnect()
             }
         }
@@ -2956,6 +3005,7 @@ class AccountWebActivity : AppCompatActivity() {
         defaultName: String,
         mimeType: String?,
         isPopup: Boolean,
+        dedupeKey: String?,
     ) {
         val token = UUID.randomUUID().toString()
         synchronized(blobLock) {
@@ -2963,6 +3013,7 @@ class AccountWebActivity : AppCompatActivity() {
                 generation = sessionGen,
                 defaultName = defaultName,
                 fallbackMime = mimeType?.trim().orEmpty(),
+                dedupeKey = dedupeKey,
             )
         }
         showDownloadStatus(
@@ -2988,7 +3039,7 @@ class AccountWebActivity : AppCompatActivity() {
                   const blob = await res.blob();
                   if (blob.size > 256 * 1024 * 1024) throw new Error('File melebihi batas ukuran 256MB');
                   const mime = blob.type || '';
-                  bridge.beginBlobDownload(token, hintName, mime);
+                  bridge.beginBlobDownload(token, hintName, mime, blob.size);
                   const chunkSize = 384 * 1024;
                   let offset = 0;
                   while (offset < blob.size) {
@@ -3013,15 +3064,30 @@ class AccountWebActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         view.evaluateJavascript(js, null)
+        // Watchdog: kalau bridge tidak pernah mulai (blob keburu hilang,
+        // halaman pindah), jangan biarkan banner "Mengunduh…" selamanya.
+        uiHandler.postDelayed({
+            val stuck = synchronized(blobLock) { pendingBlobTokens.remove(token) }
+            if (stuck != null) {
+                stuck.dedupeKey?.let { activeDownloadKeys.remove(it) }
+                onDownloadFailed(
+                    stuck.generation,
+                    "File tidak terbaca dari halaman, coba ketuk unduh lagi",
+                )
+            }
+        }, 45_000L)
     }
 
     private inner class AndroidBlobDownloadBridge {
         @JavascriptInterface
-        fun beginBlobDownload(token: String, hintName: String, mimeType: String) {
+        fun beginBlobDownload(token: String, hintName: String, mimeType: String, expectedBytes: Long) {
             val meta = synchronized(blobLock) {
                 val m = pendingBlobTokens.remove(token) ?: return
-                if (m.generation != activeSessionGeneration.get()) return
                 m
+            }
+            if (meta.generation != activeSessionGeneration.get()) {
+                meta.dedupeKey?.let { activeDownloadKeys.remove(it) }
+                return
             }
             val effectiveMime = mimeType.trim().ifEmpty { meta.fallbackMime }
             val resolvedName = sanitizeDownloadFilename(
@@ -3040,6 +3106,8 @@ class AccountWebActivity : AppCompatActivity() {
                     stream = fos,
                     mimeType = effectiveMime,
                     hintName = hintName.trim(),
+                    expectedBytes = expectedBytes,
+                    dedupeKey = meta.dedupeKey,
                 )
                 synchronized(blobLock) {
                     if (meta.generation != activeSessionGeneration.get()) {
@@ -3059,6 +3127,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 tempFile.delete()
+                meta.dedupeKey?.let { activeDownloadKeys.remove(it) }
                 onDownloadFailed(meta.generation, t.message ?: "Tidak dapat membuat file unduhan sementara")
             }
         }
@@ -3078,17 +3147,26 @@ class AccountWebActivity : AppCompatActivity() {
                         activeBlobSessions.remove(token)
                         runCatching { active.stream.close() }
                         active.tempFile.delete()
+                        active.dedupeKey?.let { activeDownloadKeys.remove(it) }
                         return
                     }
                     if (active.totalBytes + bytes.size > MAX_BLOB_DOWNLOAD_BYTES) {
                         activeBlobSessions.remove(token)
                         runCatching { active.stream.close() }
                         active.tempFile.delete()
+                        active.dedupeKey?.let { activeDownloadKeys.remove(it) }
                         onDownloadFailed(active.generation, "File melebihi batas ukuran 2GB")
                         return
                     }
                     active.stream.write(bytes)
                     active.totalBytes += bytes.size
+                    if (active.totalBytes % (512L * 1024L) < bytes.size) {
+                        showDownloadProgress(
+                            active.hintName.ifEmpty { active.defaultName },
+                            active.totalBytes,
+                            active.expectedBytes,
+                        )
+                    }
                 }
             } catch (t: Throwable) {
                 abortBlobSession(token)
@@ -3112,6 +3190,7 @@ class AccountWebActivity : AppCompatActivity() {
             }
             if (session.generation != activeSessionGeneration.get()) {
                 session.tempFile.delete()
+                session.dedupeKey?.let { activeDownloadKeys.remove(it) }
                 return
             }
             val finalName = sanitizeDownloadFilename(
@@ -3123,7 +3202,7 @@ class AccountWebActivity : AppCompatActivity() {
                 try {
                     val saved = FileInputStream(session.tempFile).use { input ->
                         saveStreamToPublicDownloads(finalName, finalMime) { out ->
-                            copyStreamWithCheck(input, out, session.generation)
+                            copyStreamWithCheck(input, out, session.generation, finalName, session.tempFile.length())
                         }
                     }
                     onDownloadCompleted(session.generation, saved)
@@ -3131,6 +3210,7 @@ class AccountWebActivity : AppCompatActivity() {
                     onDownloadFailed(session.generation, t.message ?: "Gagal mengekspor file")
                 } finally {
                     session.tempFile.delete()
+                    session.dedupeKey?.let { activeDownloadKeys.remove(it) }
                 }
             }
         }
@@ -3138,7 +3218,9 @@ class AccountWebActivity : AppCompatActivity() {
         @JavascriptInterface
         fun failBlobDownload(token: String, reason: String, closeHiddenPopup: Boolean) {
             val gen = abortBlobSession(token) ?: synchronized(blobLock) {
-                pendingBlobTokens.remove(token)?.generation
+                val m = pendingBlobTokens.remove(token)
+                m?.dedupeKey?.let { activeDownloadKeys.remove(it) }
+                m?.generation
             }
             if (closeHiddenPopup) {
                 uiHandler.post {
@@ -3157,6 +3239,7 @@ class AccountWebActivity : AppCompatActivity() {
         val session = synchronized(blobLock) { activeBlobSessions.remove(token) } ?: return null
         runCatching { session.stream.close() }
         session.tempFile.delete()
+        session.dedupeKey?.let { activeDownloadKeys.remove(it) }
         return session.generation
     }
 
@@ -3168,15 +3251,44 @@ class AccountWebActivity : AppCompatActivity() {
         for (s in sessions) {
             runCatching { s.stream.close() }
             s.tempFile.delete()
+            s.dedupeKey?.let { activeDownloadKeys.remove(it) }
         }
     }
 
     // Unduhan SENGAJA lepas dari generation sesi: pindah akun/back tidak
     // boleh membunuh unduhan yang sedang jalan (file harus tetap masuk
     // folder Download). sessionGen hanya untuk banner.
-    private fun copyStreamWithCheck(input: InputStream, output: OutputStream, sessionGen: Long): Long {
-        val buf = ByteArray(16 * 1024)
+    private fun formatDownloadSize(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024) return String.format(java.util.Locale.US, "%.0f KB", kb)
+        return String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0)
+    }
+
+    private fun showDownloadProgress(name: String, done: Long, expected: Long) {
+        val label = if (expected > 0) {
+            val pct = (done * 100 / expected).coerceIn(0, 100)
+            "Mengunduh: $name — ${formatDownloadSize(done)} / ${formatDownloadSize(expected)} ($pct%)"
+        } else {
+            "Mengunduh: $name — ${formatDownloadSize(done)}"
+        }
+        uiHandler.post {
+            if (!isFinishing && !isDestroyed) {
+                showDownloadStatus(label, canOpen = false, showDir = false, isError = false, autoHide = false)
+            }
+        }
+    }
+
+    private fun copyStreamWithCheck(
+        input: InputStream,
+        output: OutputStream,
+        sessionGen: Long,
+        progressName: String? = null,
+        expectedBytes: Long = 0L,
+    ): Long {
+        val buf = ByteArray(64 * 1024)
         var total = 0L
+        var lastProgressAt = 0L
         while (true) {
             if (Thread.currentThread().isInterrupted) {
                 throw InterruptedException("Unduhan dibatalkan")
@@ -3185,6 +3297,13 @@ class AccountWebActivity : AppCompatActivity() {
             if (n <= 0) break
             output.write(buf, 0, n)
             total += n
+            if (progressName != null) {
+                val now = System.currentTimeMillis()
+                if (now - lastProgressAt >= 700L) {
+                    lastProgressAt = now
+                    showDownloadProgress(progressName, total, expectedBytes)
+                }
+            }
             if (total > MAX_BLOB_DOWNLOAD_BYTES * 4) {
                 throw IllegalStateException("File melebihi batas ukuran 8GB")
             }
