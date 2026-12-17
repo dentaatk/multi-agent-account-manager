@@ -5014,7 +5014,7 @@ pub struct SessionManager {
   store_mutation_version: AtomicU64,
   last_pushed_mutation_version: AtomicU64,
   webdav_sync_lock: tokio::sync::Mutex<()>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   download_counter: AtomicU64,
   #[cfg(desktop)]
   recent_downloads: std::sync::Mutex<HashMap<u64, PathBuf>>,
@@ -5109,7 +5109,7 @@ impl SessionManager {
       store_mutation_version: AtomicU64::new(0),
       last_pushed_mutation_version: AtomicU64::new(0),
       webdav_sync_lock: tokio::sync::Mutex::new(()),
-      #[cfg(desktop)]
+      #[cfg(any(desktop, target_os = "android"))]
       download_counter: AtomicU64::new(1),
       #[cfg(desktop)]
       recent_downloads: std::sync::Mutex::new(HashMap::new()),
