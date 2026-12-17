@@ -48,7 +48,7 @@ type AccountDraft = {
   proxyViaRelayDraft?: boolean;
   proxyPoolIdDraft: string;
   proxyPoolNodeIdDraft: string;
-  routeModeDraft?: "proxy" | "vpn" | "ssh";
+  routeModeDraft?: "proxy" | "vpn";
   timezoneDraft: string;
   cookieDraft?: string;
   cookieImporting?: boolean;
@@ -4929,17 +4929,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${title}</div>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
           ${supportsProxy ? `
-            <label class="modal-desc" for="modal-route-mode-select">Pilih rute (Proxy, VPN Proton, atau VPS SSH)</label>
+            <label class="modal-desc" for="modal-route-mode-select">Pilih rute (Proxy atau VPN Proton)</label>
             <select id="modal-route-mode-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
-              <option value="proxy" ${accountModal.routeModeDraft !== "vpn" && accountModal.routeModeDraft !== "ssh" ? "selected" : ""}>Proxy</option>
+              <option value="proxy" ${accountModal.routeModeDraft !== "vpn" ? "selected" : ""}>Proxy</option>
               <option value="vpn" ${accountModal.routeModeDraft === "vpn" ? "selected" : ""}>VPN Proton</option>
-              <option value="ssh" ${accountModal.routeModeDraft === "ssh" ? "selected" : ""}>VPS SSH</option>
             </select>
-            ${accountModal.routeModeDraft === "ssh" ? `
-            <label class="modal-desc" for="modal-proxy-input">VPS SSH (IP akun jadi IP VPS)</label>
-            <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="ssh://root:password@IP-VPS:22" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-            <div class="modal-hint">Format: ssh://user:password@ip-vps:22 — port boleh kosong (22). Password berisi @ # : / harus di-encode (mis. @ jadi %40). Tunnel nyala otomatis saat akun dibuka; kalau gagal, akun tidak dibuka biar IP asli tidak bocor. Password tersimpan di akun ini, jangan kirim ke siapa pun.</div>
-            ` : accountModal.routeModeDraft === "vpn" ? `<div class="modal-hint">Proxy mati untuk akun ini. VPN berlaku untuk seluruh MusGosip dan wajib nyala di menu Saya — kalau mati, akun ini tidak bisa dibuka.</div>` : `
+            ${accountModal.routeModeDraft === "vpn" ? `<div class="modal-hint">Proxy mati untuk akun ini. VPN berlaku untuk seluruh MusGosip dan wajib nyala di menu Saya — kalau mati, akun ini tidak bisa dibuka.</div>` : `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
@@ -13213,7 +13208,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           proxyDraft: acc.proxyUrl ?? "",
           proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
           proxyPoolIdDraft: acc.proxyPoolId ?? "",
-          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "", routeModeDraft: acc.routeMode === "vpn" ? "vpn" : acc.routeMode === "ssh" ? "ssh" : "proxy",
+          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "", routeModeDraft: acc.routeMode === "vpn" ? "vpn" : "proxy",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
           lightweightChat: Boolean(acc.lightweightChat),
@@ -13385,10 +13380,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-route-mode-select")?.addEventListener("change", (ev) => {
     if (modal.kind !== "add" && modal.kind !== "rename") return;
-    const rv = (ev.currentTarget as HTMLSelectElement).value; modal.routeModeDraft = rv === "vpn" ? "vpn" : rv === "ssh" ? "ssh" : "proxy";
+    modal.routeModeDraft = (ev.currentTarget as HTMLSelectElement).value === "vpn" ? "vpn" : "proxy";
     if (modal.routeModeDraft === "vpn") { modal.proxyDraft=""; modal.proxyPoolIdDraft=""; modal.proxyPoolNodeIdDraft=""; modal.proxyViaRelayDraft=false; }
-    if (modal.routeModeDraft === "ssh") { if (!modal.proxyDraft.trim().startsWith("ssh://")) modal.proxyDraft=""; modal.proxyPoolIdDraft=""; modal.proxyPoolNodeIdDraft=""; modal.proxyViaRelayDraft=false; }
-    if (modal.routeModeDraft === "proxy" && modal.proxyDraft.trim().toLowerCase().startsWith("ssh://")) modal.proxyDraft="";
     modal.proxyTestResult = null; modal.error = undefined; render();
   });
   document.querySelector<HTMLSelectElement>("#modal-proxy-pool-select")?.addEventListener("change", (ev) => {
@@ -14339,7 +14332,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const supportsProxy = supportsAccountProxy(state.platform);
       const alias = currentModal.draft.trim();
       const routeMode = supportsProxy ? (currentModal.routeModeDraft ?? "proxy") : undefined;
-      const proxyPoolId = supportsProxy && routeMode === "proxy" ? currentModal.proxyPoolIdDraft.trim() : (supportsProxy ? "" : undefined);
+      const proxyPoolId = supportsProxy && routeMode !== "vpn" ? currentModal.proxyPoolIdDraft.trim() : (supportsProxy ? "" : undefined);
       const proxyPoolNodeId =
         supportsProxy && proxyPoolId ? currentModal.proxyPoolNodeIdDraft.trim() : undefined;
       const proxyUrl =
@@ -14351,7 +14344,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       let saved = false;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
-        const proxyViaRelay = supportsProxy && routeMode === "proxy" && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : (supportsProxy ? false : undefined);
+        const proxyViaRelay = supportsProxy && routeMode !== "vpn" && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : (supportsProxy ? false : undefined);
         saved = currentModal.kind === "add"
           ? await callCommand("add_account", {
             providerId: currentModal.providerId,

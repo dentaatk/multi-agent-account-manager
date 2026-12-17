@@ -1148,8 +1148,8 @@ class AccountWebActivity : AppCompatActivity() {
         val proxyRaw = currentSpec?.proxyUrl?.trim().orEmpty()
         startVpnPoll()
         if (proxyRaw.isNotEmpty() && !proxyOverrideApplied) {
-            // Fail-closed: WebView tetap pause sampai proxy/tunnel SSH
-            // terpasang, jangan jalan direct selama tunnel connect.
+            // Fail-closed: WebView tetap pause sampai proxy terpasang,
+            // jangan jalan direct selama proxy belum siap.
             mainWebView?.onPause()
             popupWebView?.onPause()
             applyAndroidProxyIfNeeded(
@@ -2022,13 +2022,7 @@ class AccountWebActivity : AppCompatActivity() {
         onError: (String) -> Unit = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() },
         onReady: () -> Unit,
     ) {
-        val cleaned = SshTunnel.normalizeKey(proxyUrl)
-        if (cleaned.startsWith("ssh://")) {
-            SshTunnel.ensure(this, cleaned, onReady = { port ->
-                applyAndroidProxyIfNeeded("socks5://127.0.0.1:$port", onError, onReady)
-            }, onError = onError)
-            return
-        }
+        val cleaned = proxyUrl?.trim()?.trimEnd('/').orEmpty()
         if (cleaned.isNotEmpty() && !isSupportedAndroidProxyRule(cleaned)) {
             onError("Proxy akun tidak didukung Android (mis. pakai username/password). Pemuatan diblokir agar IP asli tidak bocor.")
             return
@@ -2735,13 +2729,8 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun resolveJavaNetProxy(proxyUrl: String?): Proxy? {
-        val cleaned = SshTunnel.normalizeKey(proxyUrl)
+        val cleaned = proxyUrl?.trim().orEmpty()
         if (cleaned.isEmpty()) return null
-        if (cleaned.startsWith("ssh://")) {
-            val port = SshTunnel.currentLocalPort(cleaned)
-            if (port <= 0) throw IllegalArgumentException("Tunnel VPS SSH belum nyala; unduhan dibatalkan agar IP asli tidak bocor")
-            return Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-        }
         // Fail-closed: proxy diset tapi tidak valid = unduhan gagal,
         // JANGAN diam-diam direct (IP asli bocor).
         val u = Uri.parse(cleaned)

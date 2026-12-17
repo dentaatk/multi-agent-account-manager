@@ -1018,8 +1018,22 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       } else {
         None
       };
-      let route_mode = item_obj.get("routeMode").or_else(|| item_obj.get("route_mode")).and_then(|v| v.as_str()).map(str::trim).filter(|s| *s=="vpn" || *s=="proxy" || *s=="ssh").map(ToString::to_string);
-      let (proxy_url, proxy_pool_id, proxy_pool_node_id) = if route_mode.as_deref()==Some("vpn") {(None,None,None)} else if route_mode.as_deref()==Some("ssh") {(proxy_url,None,None)} else {(proxy_url,proxy_pool_id,proxy_pool_node_id)};
+      // Rute lama yang sudah dicabut: tandai "ssh" hanya sebagai penanda
+      // internal fail-closed dan buang alamat+password tersimpan. Akun
+      // tidak boleh diam-diam jadi direct; pengguna memilih rute baru
+      // lewat Edit akun (Proxy/VPN Proton), yang menimpa penanda ini.
+      let raw_route_mode = item_obj.get("routeMode").or_else(|| item_obj.get("route_mode")).and_then(|v| v.as_str()).map(str::trim);
+      let legacy_removed_route = raw_route_mode == Some("ssh")
+        || proxy_url.as_deref().is_some_and(|raw| raw.trim().to_ascii_lowercase().starts_with("ssh://"));
+      if legacy_removed_route {
+        dirty = true;
+      }
+      let route_mode = if legacy_removed_route {
+        Some("ssh".to_string())
+      } else {
+        raw_route_mode.filter(|s| *s=="vpn" || *s=="proxy").map(ToString::to_string)
+      };
+      let (proxy_url, proxy_pool_id, proxy_pool_node_id) = if legacy_removed_route || route_mode.as_deref()==Some("vpn") {(None,None,None)} else {(proxy_url,proxy_pool_id,proxy_pool_node_id)};
       let proxy_via_relay = if proxy_pool_id.is_none() && proxy_url.is_some() {
         item_obj
           .get("proxyViaRelay")
@@ -2091,6 +2105,38 @@ mod tests {
     assert_eq!(store.accounts[3].proxy_url, None);
     assert!(store.settings.minimize_to_tray);
     assert!(!store.settings.global_shortcut.is_empty());
+  }
+
+  #[test]
+  fn migrate_removed_ssh_route_purges_credential_and_marks_blocked() {
+    let raw = json!({
+      "version": 2,
+      "accounts": [
+        {
+          "providerId": "muse",
+          "uuid": "00000000-0000-4000-8000-000000000005",
+          "alias": "legacy",
+          "routeMode": "ssh",
+          "proxyUrl": "ssh://root:secret@203.0.113.10:22",
+          "proxyPoolId": "pool-1"
+        },
+        {
+          "providerId": "muse",
+          "uuid": "00000000-0000-4000-8000-000000000006",
+          "alias": "legacy-url-only",
+          "proxyUrl": "SSH://root:secret@203.0.113.11:22"
+        }
+      ]
+    });
+
+    let (store, dirty) = migrate_from_value(raw).expect("migrate removed route");
+    assert!(dirty, "purged credential must be written back");
+    for account in &store.accounts {
+      assert_eq!(account.route_mode.as_deref(), Some("ssh"));
+      assert_eq!(account.proxy_url, None);
+      assert_eq!(account.proxy_pool_id, None);
+      assert_eq!(account.proxy_pool_node_id, None);
+    }
   }
 
   #[test]

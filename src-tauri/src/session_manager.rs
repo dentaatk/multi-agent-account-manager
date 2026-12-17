@@ -5530,12 +5530,6 @@ impl SessionManager {
     for raw in &pool.proxies {
       let resolved = platform::resolve_proxy_url_template(raw, provider_id, account_uuid, alias);
       if let Some(url) = platform::parse_account_proxy(&resolved)? {
-        if url.scheme() == "ssh" {
-          return Err(
-            "Pool proxy berisi alamat ssh:// yang tidak didukung. Koneksi diblokir agar IP asli tidak bocor; hapus dari pool, pakai rute VPS SSH per akun."
-              .to_string(),
-          );
-        }
         candidates.push((format!("manual:{raw}"), raw.clone(), url));
       }
     }
@@ -5562,25 +5556,17 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
-    // Rute VPS SSH fail-closed: wajib ssh://user:password@host tersimpan,
-    // pool/relay tidak boleh mengambil alih (IP harus IP VPS).
-    if account.route_mode.as_deref() == Some("ssh") {
-      let raw = account.proxy_url.as_deref().unwrap_or_default();
-      return match platform::parse_account_proxy(raw)? {
-        Some(url) if url.scheme() == "ssh" => Ok(Some(url)),
-        _ => Err(
-          "Rute VPS SSH belum diisi format ssh://user:password@ip-vps:22. Koneksi diblokir agar IP asli tidak bocor; edit akun lalu isi VPS SSH-nya."
-            .to_string(),
-        ),
-      };
-    }
-    if account
-      .proxy_url
-      .as_deref()
-      .is_some_and(|raw| raw.trim().to_ascii_lowercase().starts_with("ssh://"))
+    // Rute lama yang sudah dicabut (penanda internal "ssh" dari migrasi
+    // storage, atau alamat ssh:// yang masih tersisa): blokir jujur,
+    // jangan diam-diam direct sampai IP asli bocor.
+    if account.route_mode.as_deref() == Some("ssh")
+      || account
+        .proxy_url
+        .as_deref()
+        .is_some_and(|raw| raw.trim().to_ascii_lowercase().starts_with("ssh://"))
     {
       return Err(
-        "Alamat ssh:// hanya untuk rute VPS SSH. Koneksi diblokir agar IP asli tidak bocor; edit akun lalu pilih rute VPS SSH."
+        "Rute lama akun ini sudah dicabut. Koneksi diblokir agar IP asli tidak bocor; edit akun lalu pilih Proxy atau VPN Proton."
           .to_string(),
       );
     }
@@ -5637,7 +5623,7 @@ impl SessionManager {
   }
 
   /// Versi fail-closed untuk jalur latar belakang yang tidak bisa
-  /// mengembalikan error: rute rusak = proxy pemblokir (ssh sentinel yang
+  /// mengembalikan error: rute rusak = proxy pemblokir (skema "blocked"
   /// selalu ditolak resolve_local_http_proxy), BUKAN None/direct.
   fn resolve_account_effective_proxy_or_blocked(
     store: &AccountsStoreFile,
@@ -5645,7 +5631,7 @@ impl SessionManager {
   ) -> Option<Url> {
     match Self::resolve_account_effective_proxy(store, account) {
       Ok(proxy) => proxy,
-      Err(_) => Url::parse("ssh://blocked:blocked@127.0.0.1:22").ok(),
+      Err(_) => Url::parse("blocked://127.0.0.1").ok(),
     }
   }
 
@@ -5685,9 +5671,6 @@ impl SessionManager {
       }
       let parsed = platform::parse_account_proxy(trimmed)?
         .ok_or_else(|| format!("Alamat proksi tidak valid: {trimmed}"))?;
-      if parsed.scheme() == "ssh" {
-        return Err("Alamat ssh:// tidak bisa masuk pool proxy; pakai rute VPS SSH per akun".to_string());
-      }
       let normalized = platform::format_account_proxy(&parsed);
       if seen.insert(normalized.clone()) {
         out.push(normalized);
@@ -6468,14 +6451,14 @@ impl SessionManager {
     route_mode: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
-    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), Some("ssh")=>Some("ssh".to_string()), _=>None };
+    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), _=>None };
     let trimmed = raw_alias.trim();
     let (alias, auto_alias) = if trimmed.is_empty() {
       ("Akun belum login".to_string(), true)
     } else {
       (trimmed.to_string(), false)
     };
-    let clean_pool_id = if matches!(route_mode.as_deref(), Some("vpn")|Some("ssh")) { None } else { raw_proxy_pool_id
+    let clean_pool_id = if route_mode.as_deref()==Some("vpn") { None } else { raw_proxy_pool_id
       .map(str::trim)
       .filter(|s| !s.is_empty())
       .map(ToString::to_string) };
@@ -6493,21 +6476,7 @@ impl SessionManager {
       platform::parse_account_proxy(raw_proxy_url.unwrap_or_default())?
         .map(|url| platform::format_account_proxy(&url))
     };
-    // Rute VPS SSH wajib ssh://user:password@host; rute lain tidak boleh ssh://.
-    match route_mode.as_deref() {
-      Some("ssh") => {
-        if !proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
-          return Err("Rute VPS SSH wajib diisi ssh://user:password@ip-vps:22 (port boleh kosong = 22)".to_string());
-        }
-      }
-      _ => {
-        if proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
-          return Err("Alamat ssh:// hanya untuk rute VPS SSH; pilih rute VPS SSH dulu".to_string());
-        }
-      }
-    }
     let effective_via_relay = clean_pool_id.is_none()
-      && route_mode.as_deref() != Some("ssh")
       && proxy_url.is_some()
       && proxy_via_relay.unwrap_or(false);
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
@@ -6856,7 +6825,7 @@ impl SessionManager {
     route_mode: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
-    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), Some("ssh")=>Some("ssh".to_string()), _=>None };
+    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), _=>None };
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
     let alias = raw_alias.trim();
     if alias.is_empty()
@@ -6926,22 +6895,6 @@ impl SessionManager {
 
     if route_mode.is_some() { updated.route_mode = route_mode.clone(); }
     if updated.route_mode.as_deref()==Some("vpn") { updated.proxy_url=None; updated.proxy_pool_id=None; updated.proxy_pool_node_id=None; updated.proxy_via_relay=false; }
-    if updated.route_mode.as_deref()==Some("ssh") { updated.proxy_pool_id=None; updated.proxy_pool_node_id=None; updated.proxy_via_relay=false; }
-    // Rute VPS SSH wajib ssh://user:password@host; rute lain tidak boleh ssh://.
-    // (route_mode None di panggilan parsial = rute lama dipertahankan, tetap dicek.)
-    match updated.route_mode.as_deref() {
-      Some("ssh") => {
-        if !updated.proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
-          return Err("Rute VPS SSH wajib diisi ssh://user:password@ip-vps:22 (port boleh kosong = 22)".to_string());
-        }
-      }
-      Some("vpn") => {}
-      _ => {
-        if updated.proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
-          return Err("Alamat ssh:// hanya untuk rute VPS SSH; pilih rute VPS SSH dulu".to_string());
-        }
-      }
-    }
     if let Some(via) = proxy_via_relay {
       updated.proxy_via_relay = via && updated.proxy_pool_id.is_none() && updated.proxy_url.is_some();
     } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() {
@@ -18636,16 +18589,14 @@ impl SessionManager {
       .timezone
       .as_deref()
       .map(platform::build_timezone_override_init_js);
-    // Fail-closed: proxy/SSH error = akun TIDAK dibuka. Jangan .ok() lalu
-    // direct, IP asli bocor. Jalur ssh diteruskan apa adanya ke Android
-    // (tunnel SOCKS lokal di sana); proxy biasa lewat bridge lokal.
+    // Fail-closed: proxy/rute error = akun TIDAK dibuka. Jangan .ok()
+    // lalu direct, IP asli bocor.
     let resolved_mobile_proxy = {
       let locked = self.inner.lock().await;
       Self::resolve_account_effective_proxy(&locked.store, &account)
     }
     .and_then(|upstream| match upstream {
       None => Ok(None),
-      Some(url) if url.scheme() == "ssh" => Ok(Some(platform::format_account_proxy(&url))),
       Some(url) => crate::proxy_bridge::resolve_local_http_proxy(&url)
         .map(|u| Some(platform::format_account_proxy(&u))),
     });

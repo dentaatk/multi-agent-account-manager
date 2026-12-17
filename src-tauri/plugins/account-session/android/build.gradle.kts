@@ -35,5 +35,4 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(project(":tauri-android"))
     implementation("com.wireguard.android:tunnel:1.0.20230706")
-    implementation("com.github.mwiede:jsch:2.28.9")
 }
