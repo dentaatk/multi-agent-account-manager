@@ -6992,6 +6992,15 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
       ${pct !== null ? `<div class="acc-info-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>` : ""}
       ${sub ? `<div class="acc-info-sub">${escapeHtml(sub)}</div>` : ""}
     </div>`; };
+  // Mode langsung ringan selain Muse: Cue/Xiaodou/Dot selalu langsung,
+  // Hark (dan Muse) bisa diganti di sini, situs kustom tetap web (tanpa protokol).
+  const alwaysDirect =
+    acc.providerId === "cue" || acc.providerId === "xiaodou" || acc.providerId === "dot";
+  const canToggleDirect =
+    (acc.providerId === "hark" || acc.providerId === "muse") &&
+    (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
+  const directOn = alwaysDirect || Boolean(acc.lightweightChat);
+  const modeLabel = directOn ? "⚡ Langsung ringan" : "Mode web";
   const quotaHtml = d
     ? row(d.planLabel || "Weekly", clampPct(d.planUsedPercent) !== null ? `${clampPct(d.planUsedPercent) ?? 0}% terpakai` : d.planValue, d.planSubtext, d.planUsedPercent) +
       (d.extraLabel || d.extraValue
@@ -7007,7 +7016,7 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
         <div class="acc-info-avatar">${av ? `<img src="${escapeHtml(av)}" alt="" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}${unread > 0 ? renderUnreadBadgeHtml(unread) : ""}</div>
         <div class="acc-info-meta">
           <div class="acc-info-name">${escapeHtml(acc.alias)}</div>
-          <div class="acc-info-sub">${escapeHtml(prov?.shortName ?? acc.providerId)}${unread > 0 ? ` · ${unread} balasan belum dibaca` : ""}</div>
+          <div class="acc-info-sub">${escapeHtml(prov?.shortName ?? acc.providerId)} · ${modeLabel}${unread > 0 ? ` · ${unread} balasan belum dibaca` : ""}</div>
         </div>
         <button class="acc-info-close" id="acc-info-close" type="button" aria-label="Tutup">✕</button>
       </div>
@@ -7016,6 +7025,7 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
         <button class="wx-pill-btn" id="acc-info-refresh" type="button">Segarkan</button>
         <button class="wx-pill-btn" id="acc-info-photo" type="button">Foto galeri</button>
         ${acc.customAvatarUrl ? `<button class="wx-pill-btn" id="acc-info-photo-del" type="button">Hapus foto</button>` : ""}
+        ${canToggleDirect ? `<button class="wx-pill-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${acc.lightweightChat ? "1" : "0"}" type="button">${acc.lightweightChat ? "Mode web" : "⚡ Langsung"}</button>` : ""}
         <button class="wx-pill-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">Edit</button>
         <button class="wx-pill-btn primary" id="acc-info-open" type="button">Buka akun</button>
       </div>
@@ -13214,6 +13224,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!uuid) return;
       const targetPid = resolveElementProviderId(btn, provider.id);
       const enabled = btn.dataset.lightweightEnabled !== "1";
+      if (accountInfoPopup?.uuid === uuid) accountInfoPopup = null;
       cueStageError = "";
       await callCommand("set_account_lightweight_chat", {
         providerId: targetPid,
