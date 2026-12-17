@@ -1048,7 +1048,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       } else {
         false
       };
-      let cue_agents = item_obj
+      let chat_mode = item_obj.get("chatMode").or_else(|| item_obj.get("chat_mode")).and_then(|v| v.as_str()).map(str::trim).filter(|s| *s == "asli" || *s == "ringan").map(ToString::to_string); let cue_agents = item_obj
         .get("cueAgents")
         .or_else(|| item_obj.get("cue_agents"))
         .and_then(|v| serde_json::from_value::<Vec<CueAgentProfile>>(v.clone()).ok())
@@ -1082,6 +1082,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         cookie_expires_at_ms,
         cookie_session_only,
         lightweight_chat,
+        chat_mode,
         cue_agents,
         active_cue_agent_uid,
       });
