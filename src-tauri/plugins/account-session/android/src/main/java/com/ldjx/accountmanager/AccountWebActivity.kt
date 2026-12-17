@@ -1146,10 +1146,27 @@ class AccountWebActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val proxyRaw = currentSpec?.proxyUrl?.trim().orEmpty()
-        if (proxyRaw.isNotEmpty() && !proxyOverrideApplied) {
-            applyAndroidProxyIfNeeded(proxyRaw) {}
-        }
         startVpnPoll()
+        if (proxyRaw.isNotEmpty() && !proxyOverrideApplied) {
+            // Fail-closed: WebView tetap pause sampai proxy/tunnel SSH
+            // terpasang, jangan jalan direct selama tunnel connect.
+            mainWebView?.onPause()
+            popupWebView?.onPause()
+            applyAndroidProxyIfNeeded(
+                proxyRaw,
+                onError = { msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    closingFromManager = true
+                    finish()
+                },
+            ) {
+                if (isDestroyed || isFinishing) return@applyAndroidProxyIfNeeded
+                mainWebView?.onResume()
+                popupWebView?.onResume()
+                if (mainInputEnabled) currentSpec?.let(::startIdentityProbeLoop)
+            }
+            return
+        }
         mainWebView?.onResume()
         popupWebView?.onResume()
         if (mainInputEnabled) currentSpec?.let(::startIdentityProbeLoop)
@@ -2005,9 +2022,9 @@ class AccountWebActivity : AppCompatActivity() {
         onError: (String) -> Unit = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() },
         onReady: () -> Unit,
     ) {
-        val cleaned = proxyUrl?.trim()?.trimEnd('/').orEmpty()
-        if (cleaned.startsWith("ssh://", ignoreCase = true)) {
-            SshTunnel.ensure(cleaned, onReady = { port ->
+        val cleaned = SshTunnel.normalizeKey(proxyUrl)
+        if (cleaned.startsWith("ssh://")) {
+            SshTunnel.ensure(this, cleaned, onReady = { port ->
                 applyAndroidProxyIfNeeded("socks5://127.0.0.1:$port", onError, onReady)
             }, onError = onError)
             return
@@ -2718,9 +2735,9 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun resolveJavaNetProxy(proxyUrl: String?): Proxy? {
-        val cleaned = proxyUrl?.trim().orEmpty()
+        val cleaned = SshTunnel.normalizeKey(proxyUrl)
         if (cleaned.isEmpty()) return null
-        if (cleaned.startsWith("ssh://", ignoreCase = true)) {
+        if (cleaned.startsWith("ssh://")) {
             val port = SshTunnel.currentLocalPort(cleaned)
             if (port <= 0) throw IllegalArgumentException("Tunnel VPS SSH belum nyala; unduhan dibatalkan agar IP asli tidak bocor")
             return Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))

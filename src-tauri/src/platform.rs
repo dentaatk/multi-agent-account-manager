@@ -369,7 +369,7 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
   if !SUPPORTS_ACCOUNT_PROXY {
     return Err("Platform saat ini tidak mendukung proksi akun".to_string());
   }
-  let invalid = || "Masukkan alamat proksi yang valid (http/https/socks5, host:port, host:port:user:pass, atau user:pass@host:port)".to_string();
+  let invalid = || "Masukkan alamat proksi yang valid (http/https/socks5, host:port, host:port:user:pass, user:pass@host:port, atau ssh://user:password@ip-vps:22 untuk rute VPS SSH)".to_string();
   if raw.bytes().any(|byte| byte.is_ascii_whitespace()) {
     return Err(invalid());
   }
@@ -401,9 +401,12 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
     9
   } else if raw.get(..10).is_some_and(|prefix| prefix.eq_ignore_ascii_case("socks5h://")) {
     10
+  } else if raw.get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case("ssh://")) {
+    6
   } else {
     return Err(invalid());
   };
+  let is_ssh = scheme_len == 6;
   let rest = &raw[scheme_len..];
   let authority_with_auth = rest.strip_suffix('/').unwrap_or(rest);
   let authority = authority_with_auth
@@ -417,17 +420,34 @@ pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
   };
   let has_explicit_port = explicit_port
     .is_some_and(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()));
-  if !has_explicit_port {
+  // VPS SSH: port boleh kosong (dianggap 22). Proksi biasa: port wajib.
+  if !has_explicit_port && !is_ssh {
+    return Err(invalid());
+  }
+  if is_ssh && explicit_port.is_some() && !has_explicit_port {
     return Err(invalid());
   }
   let parsed = url::Url::parse(raw).map_err(|_| invalid())?;
-  if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h")
+  if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h" | "ssh")
     || parsed.host().is_none()
-    || !parsed.port_or_known_default().is_some_and(|port| port != 0)
     || !matches!(parsed.path(), "" | "/")
     || parsed.query().is_some()
     || parsed.fragment().is_some()
   {
+    return Err(invalid());
+  }
+  if is_ssh {
+    // Wajib user + password + host; port kosong = 22, port 0 tidak valid.
+    if parsed.username().is_empty()
+      || parsed.password().is_none_or(|pass| pass.is_empty())
+      || parsed.port().is_some_and(|port| port == 0)
+    {
+      return Err(
+        "Format VPS SSH harus ssh://user:password@ip-vps:22 (port boleh kosong = 22). Password berisi @ # : / harus di-encode, mis. @ jadi %40."
+          .to_string(),
+      );
+    }
+  } else if !parsed.port_or_known_default().is_some_and(|port| port != 0) {
     return Err(invalid());
   }
   if let Some(url::Host::Domain(host)) = parsed.host() {
@@ -507,10 +527,15 @@ fn unescape_template_braces(s: &str) -> String {
 pub fn format_account_proxy(proxy: &url::Url) -> String {
   let scheme = match proxy.scheme() {
     "socks5" | "socks5h" => "socks5",
+    "ssh" => "ssh",
     _ => "http",
   };
   let host = proxy.host_str().expect("validated proxy host");
-  let port = proxy.port_or_known_default().expect("validated proxy port");
+  let port = if scheme == "ssh" {
+    proxy.port().unwrap_or(22)
+  } else {
+    proxy.port_or_known_default().expect("validated proxy port")
+  };
   if !proxy.username().is_empty() || proxy.password().is_some() {
     let user = unescape_template_braces(proxy.username());
     if let Some(pass) = proxy.password() {
@@ -3736,6 +3761,31 @@ mod tests {
 
     let http_auth = parse_account_proxy("http://user:pass@127.0.0.1:7890").unwrap().unwrap();
     assert_eq!(format_account_proxy(&http_auth), "http://user:pass@127.0.0.1:7890");
+
+    // VPS SSH: port kosong = 22, skema ssh dipertahankan (bukan jadi http).
+    for (raw, want) in [
+      ("ssh://root:secret@203.0.113.10:22", "ssh://root:secret@203.0.113.10:22"),
+      ("ssh://root:secret@203.0.113.10", "ssh://root:secret@203.0.113.10:22"),
+      ("ssh://root:secret@203.0.113.10/", "ssh://root:secret@203.0.113.10:22"),
+      ("SSH://root:p%40ss@vps.example.com:2222", "ssh://root:p%40ss@vps.example.com:2222"),
+      ("ssh://root:secret@[2001:db8::1]", "ssh://root:secret@[2001:db8::1]:22"),
+    ] {
+      let parsed = parse_account_proxy(raw).unwrap().unwrap();
+      assert_eq!(format_account_proxy(&parsed), want, "{raw}");
+    }
+    for invalid_ssh in [
+      "ssh://203.0.113.10:22",
+      "ssh://root@203.0.113.10:22",
+      "ssh://root:@203.0.113.10:22",
+      "ssh://:secret@203.0.113.10:22",
+      "ssh://root:secret@203.0.113.10:0",
+      "ssh://root:secret@203.0.113.10:",
+      "ssh://root:secret@203.0.113.10:abc",
+      "ssh://root:secret@203.0.113.10:22/path",
+      "ssh://root:secret@203.0.113.10#frag",
+    ] {
+      assert!(parse_account_proxy(invalid_ssh).is_err(), "expected error for {invalid_ssh}");
+    }
     for (raw, want) in [
       ("https://user:pass@127.0.0.1:7890", "http://user:pass@127.0.0.1:7890"),
       ("127.0.0.1:7890", "http://127.0.0.1:7890"),

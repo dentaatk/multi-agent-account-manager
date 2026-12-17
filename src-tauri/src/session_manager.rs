@@ -5530,6 +5530,12 @@ impl SessionManager {
     for raw in &pool.proxies {
       let resolved = platform::resolve_proxy_url_template(raw, provider_id, account_uuid, alias);
       if let Some(url) = platform::parse_account_proxy(&resolved)? {
+        if url.scheme() == "ssh" {
+          return Err(
+            "Pool proxy berisi alamat ssh:// yang tidak didukung. Koneksi diblokir agar IP asli tidak bocor; hapus dari pool, pakai rute VPS SSH per akun."
+              .to_string(),
+          );
+        }
         candidates.push((format!("manual:{raw}"), raw.clone(), url));
       }
     }
@@ -5556,6 +5562,28 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
+    // Rute VPS SSH fail-closed: wajib ssh://user:password@host tersimpan,
+    // pool/relay tidak boleh mengambil alih (IP harus IP VPS).
+    if account.route_mode.as_deref() == Some("ssh") {
+      let raw = account.proxy_url.as_deref().unwrap_or_default();
+      return match platform::parse_account_proxy(raw)? {
+        Some(url) if url.scheme() == "ssh" => Ok(Some(url)),
+        _ => Err(
+          "Rute VPS SSH belum diisi format ssh://user:password@ip-vps:22. Koneksi diblokir agar IP asli tidak bocor; edit akun lalu isi VPS SSH-nya."
+            .to_string(),
+        ),
+      };
+    }
+    if account
+      .proxy_url
+      .as_deref()
+      .is_some_and(|raw| raw.trim().to_ascii_lowercase().starts_with("ssh://"))
+    {
+      return Err(
+        "Alamat ssh:// hanya untuk rute VPS SSH. Koneksi diblokir agar IP asli tidak bocor; edit akun lalu pilih rute VPS SSH."
+          .to_string(),
+      );
+    }
     if let Some(pool_id) = account.proxy_pool_id.as_deref() {
       // Fail-closed: pool diset tapi hilang/kosong = error keras,
       // JANGAN jatuh ke direct (IP asli + cookie bocor).
@@ -5608,6 +5636,19 @@ impl SessionManager {
     platform::parse_account_proxy(&resolved_single)
   }
 
+  /// Versi fail-closed untuk jalur latar belakang yang tidak bisa
+  /// mengembalikan error: rute rusak = proxy pemblokir (ssh sentinel yang
+  /// selalu ditolak resolve_local_http_proxy), BUKAN None/direct.
+  fn resolve_account_effective_proxy_or_blocked(
+    store: &AccountsStoreFile,
+    account: &AccountRecord,
+  ) -> Option<Url> {
+    match Self::resolve_account_effective_proxy(store, account) {
+      Ok(proxy) => proxy,
+      Err(_) => Url::parse("ssh://blocked:blocked@127.0.0.1:22").ok(),
+    }
+  }
+
   fn expand_proxy_pool_entries(raw_lines: &[String]) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -5644,6 +5685,9 @@ impl SessionManager {
       }
       let parsed = platform::parse_account_proxy(trimmed)?
         .ok_or_else(|| format!("Alamat proksi tidak valid: {trimmed}"))?;
+      if parsed.scheme() == "ssh" {
+        return Err("Alamat ssh:// tidak bisa masuk pool proxy; pakai rute VPS SSH per akun".to_string());
+      }
       let normalized = platform::format_account_proxy(&parsed);
       if seen.insert(normalized.clone()) {
         out.push(normalized);
@@ -6449,7 +6493,21 @@ impl SessionManager {
       platform::parse_account_proxy(raw_proxy_url.unwrap_or_default())?
         .map(|url| platform::format_account_proxy(&url))
     };
+    // Rute VPS SSH wajib ssh://user:password@host; rute lain tidak boleh ssh://.
+    match route_mode.as_deref() {
+      Some("ssh") => {
+        if !proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
+          return Err("Rute VPS SSH wajib diisi ssh://user:password@ip-vps:22 (port boleh kosong = 22)".to_string());
+        }
+      }
+      _ => {
+        if proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
+          return Err("Alamat ssh:// hanya untuk rute VPS SSH; pilih rute VPS SSH dulu".to_string());
+        }
+      }
+    }
     let effective_via_relay = clean_pool_id.is_none()
+      && route_mode.as_deref() != Some("ssh")
       && proxy_url.is_some()
       && proxy_via_relay.unwrap_or(false);
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
@@ -6869,6 +6927,21 @@ impl SessionManager {
     if route_mode.is_some() { updated.route_mode = route_mode.clone(); }
     if updated.route_mode.as_deref()==Some("vpn") { updated.proxy_url=None; updated.proxy_pool_id=None; updated.proxy_pool_node_id=None; updated.proxy_via_relay=false; }
     if updated.route_mode.as_deref()==Some("ssh") { updated.proxy_pool_id=None; updated.proxy_pool_node_id=None; updated.proxy_via_relay=false; }
+    // Rute VPS SSH wajib ssh://user:password@host; rute lain tidak boleh ssh://.
+    // (route_mode None di panggilan parsial = rute lama dipertahankan, tetap dicek.)
+    match updated.route_mode.as_deref() {
+      Some("ssh") => {
+        if !updated.proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
+          return Err("Rute VPS SSH wajib diisi ssh://user:password@ip-vps:22 (port boleh kosong = 22)".to_string());
+        }
+      }
+      Some("vpn") => {}
+      _ => {
+        if updated.proxy_url.as_deref().is_some_and(|u| u.starts_with("ssh://")) {
+          return Err("Alamat ssh:// hanya untuk rute VPS SSH; pilih rute VPS SSH dulu".to_string());
+        }
+      }
+    }
     if let Some(via) = proxy_via_relay {
       updated.proxy_via_relay = via && updated.proxy_pool_id.is_none() && updated.proxy_url.is_some();
     } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() {
@@ -8775,7 +8848,7 @@ impl SessionManager {
           .accounts
           .iter()
           .find(|a| a.provider_id.is_hark() && a.uuid == uuid)
-          .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+          .and_then(|acc| Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc))
       };
       let region = payload.region.as_deref().or(stored_region.as_deref());
       match crate::protocol_hark::redeem_hark_desktop_code(
@@ -8923,7 +8996,7 @@ impl SessionManager {
         .accounts
         .iter()
         .find(|a| a.provider_id.is_hark() && a.uuid == uuid)
-        .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+        .and_then(|acc| Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc))
     };
 
     let mgr_cb = Arc::clone(self);
@@ -9679,7 +9752,7 @@ impl SessionManager {
       if Self::is_active_cue_role_custom(acc) {
         return;
       }
-      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+      let proxy = Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc);
       let thread = locked
         .store
         .cue_direct_chats
@@ -9764,7 +9837,7 @@ impl SessionManager {
           if Self::is_active_cue_role_custom(acc) {
             break;
           }
-          let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+          let proxy = Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc);
           let tz = acc.timezone.clone().or_else(|| {
             acc.proxy_pool_id.as_deref().and_then(|pid| {
               locked
@@ -10844,9 +10917,8 @@ impl SessionManager {
       else {
         return Err("Akun ChatGPT Dot yang sesuai tidak ditemukan".to_string());
       };
-      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)
-        .ok()
-        .flatten();
+      let proxy_url =
+        Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc);
       let bound_thread_url = locked
         .store
         .cue_direct_chats
@@ -18564,14 +18636,30 @@ impl SessionManager {
       .timezone
       .as_deref()
       .map(platform::build_timezone_override_init_js);
+    // Fail-closed: proxy/SSH error = akun TIDAK dibuka. Jangan .ok() lalu
+    // direct, IP asli bocor. Jalur ssh diteruskan apa adanya ke Android
+    // (tunnel SOCKS lokal di sana); proxy biasa lewat bridge lokal.
     let resolved_mobile_proxy = {
       let locked = self.inner.lock().await;
       Self::resolve_account_effective_proxy(&locked.store, &account)
-        .ok()
-        .flatten()
     }
-    .and_then(|upstream| crate::proxy_bridge::resolve_local_http_proxy(&upstream).ok())
-    .map(|u| platform::format_account_proxy(&u));
+    .and_then(|upstream| match upstream {
+      None => Ok(None),
+      Some(url) if url.scheme() == "ssh" => Ok(Some(platform::format_account_proxy(&url))),
+      Some(url) => crate::proxy_bridge::resolve_local_http_proxy(&url)
+        .map(|u| Some(platform::format_account_proxy(&u))),
+    });
+    let resolved_mobile_proxy = match resolved_mobile_proxy {
+      Ok(proxy) => proxy,
+      Err(err) => {
+        let mut locked = self.inner.lock().await;
+        if self.current_seq.load(Ordering::SeqCst) == expected_seq {
+          locked.active_slot = None;
+          locked.notice = Some(format!("Akun tidak dibuka agar IP asli tidak bocor: {err}"));
+        }
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
+    };
     let payload = crate::platform::mobile::OpenMobileAccountPayload {
       provider_id: account.provider_id.as_str().to_string(),
       provider_name: spec.info.short_name,
@@ -18644,7 +18732,7 @@ impl SessionManager {
         .accounts
         .iter()
         .find(|a| a.provider_id.is_hark() && a.uuid == uuid)
-        .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+        .and_then(|acc| Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc))
     };
 
     let _ = crate::platform::mobile::close_active_session(app, switch_seq).await;
@@ -20293,7 +20381,7 @@ impl SessionManager {
               .accounts
               .iter()
               .find(|a| a.provider_id == key_xd.provider_id && a.uuid == key_xd.uuid)
-              .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+              .and_then(|acc| Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc))
           };
           if let Ok(cookie_header) = mgr_xd.read_protocol_cookie_header_for_key(&app_xd, &key_xd).await {
             if let crate::protocol_client::ProtocolOutcome::Ok(st) =
@@ -23264,7 +23352,7 @@ impl SessionManager {
       let Some(spec) = resolve_provider(&member_key.provider_id) else {
         return None;
       };
-      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+      let proxy = Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc);
       let group_opt = locked.store.group_chats.iter().find(|g| g.id == group_id);
       let bound = group_opt
         .and_then(|g| g.thread_bindings.iter().find(|tb| &tb.member == member_key))
@@ -23625,7 +23713,7 @@ impl SessionManager {
             }
         }) {
           if let Some(spec) = resolve_provider(&acc.provider_id) {
-            let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+            let proxy = Self::resolve_account_effective_proxy_or_blocked(&locked.store, acc);
             picked.push((
               acc.provider_id.clone(),
               acc.uuid.clone(),

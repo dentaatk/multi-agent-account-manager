@@ -4938,7 +4938,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${accountModal.routeModeDraft === "ssh" ? `
             <label class="modal-desc" for="modal-proxy-input">VPS SSH (IP akun jadi IP VPS)</label>
             <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="ssh://root:password@IP-VPS:22" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-            <div class="modal-hint">Format: ssh://user:password@ip-vps:22 — port boleh kosong (22). Tunnel nyala otomatis saat akun dibuka; kalau gagal, akun tidak dibuka biar IP asli tidak bocor. Password tersimpan di akun ini, jangan kirim ke siapa pun.</div>
+            <div class="modal-hint">Format: ssh://user:password@ip-vps:22 — port boleh kosong (22). Password berisi @ # : / harus di-encode (mis. @ jadi %40). Tunnel nyala otomatis saat akun dibuka; kalau gagal, akun tidak dibuka biar IP asli tidak bocor. Password tersimpan di akun ini, jangan kirim ke siapa pun.</div>
             ` : accountModal.routeModeDraft === "vpn" ? `<div class="modal-hint">Proxy mati untuk akun ini. VPN berlaku untuk seluruh MusGosip dan wajib nyala di menu Saya — kalau mati, akun ini tidak bisa dibuka.</div>` : `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
@@ -13388,6 +13388,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const rv = (ev.currentTarget as HTMLSelectElement).value; modal.routeModeDraft = rv === "vpn" ? "vpn" : rv === "ssh" ? "ssh" : "proxy";
     if (modal.routeModeDraft === "vpn") { modal.proxyDraft=""; modal.proxyPoolIdDraft=""; modal.proxyPoolNodeIdDraft=""; modal.proxyViaRelayDraft=false; }
     if (modal.routeModeDraft === "ssh") { if (!modal.proxyDraft.trim().startsWith("ssh://")) modal.proxyDraft=""; modal.proxyPoolIdDraft=""; modal.proxyPoolNodeIdDraft=""; modal.proxyViaRelayDraft=false; }
+    if (modal.routeModeDraft === "proxy" && modal.proxyDraft.trim().toLowerCase().startsWith("ssh://")) modal.proxyDraft="";
     modal.proxyTestResult = null; modal.error = undefined; render();
   });
   document.querySelector<HTMLSelectElement>("#modal-proxy-pool-select")?.addEventListener("change", (ev) => {
