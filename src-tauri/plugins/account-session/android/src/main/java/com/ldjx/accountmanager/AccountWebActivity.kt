@@ -2006,6 +2006,12 @@ class AccountWebActivity : AppCompatActivity() {
         onReady: () -> Unit,
     ) {
         val cleaned = proxyUrl?.trim()?.trimEnd('/').orEmpty()
+        if (cleaned.startsWith("ssh://", ignoreCase = true)) {
+            SshTunnel.ensure(cleaned, onReady = { port ->
+                applyAndroidProxyIfNeeded("socks5://127.0.0.1:$port", onError, onReady)
+            }, onError = onError)
+            return
+        }
         if (cleaned.isNotEmpty() && !isSupportedAndroidProxyRule(cleaned)) {
             onError("Proxy akun tidak didukung Android (mis. pakai username/password). Pemuatan diblokir agar IP asli tidak bocor.")
             return
@@ -2714,6 +2720,11 @@ class AccountWebActivity : AppCompatActivity() {
     private fun resolveJavaNetProxy(proxyUrl: String?): Proxy? {
         val cleaned = proxyUrl?.trim().orEmpty()
         if (cleaned.isEmpty()) return null
+        if (cleaned.startsWith("ssh://", ignoreCase = true)) {
+            val port = SshTunnel.currentLocalPort(cleaned)
+            if (port <= 0) throw IllegalArgumentException("Tunnel VPS SSH belum nyala; unduhan dibatalkan agar IP asli tidak bocor")
+            return Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+        }
         // Fail-closed: proxy diset tapi tidak valid = unduhan gagal,
         // JANGAN diam-diam direct (IP asli bocor).
         val u = Uri.parse(cleaned)

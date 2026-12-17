@@ -1018,8 +1018,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       } else {
         None
       };
-      let route_mode = item_obj.get("routeMode").or_else(|| item_obj.get("route_mode")).and_then(|v| v.as_str()).map(str::trim).filter(|s| *s=="vpn" || *s=="proxy").map(ToString::to_string);
-      let (proxy_url, proxy_pool_id, proxy_pool_node_id) = if route_mode.as_deref()==Some("vpn") {(None,None,None)} else {(proxy_url,proxy_pool_id,proxy_pool_node_id)};
+      let route_mode = item_obj.get("routeMode").or_else(|| item_obj.get("route_mode")).and_then(|v| v.as_str()).map(str::trim).filter(|s| *s=="vpn" || *s=="proxy" || *s=="ssh").map(ToString::to_string);
+      let (proxy_url, proxy_pool_id, proxy_pool_node_id) = if route_mode.as_deref()==Some("vpn") {(None,None,None)} else if route_mode.as_deref()==Some("ssh") {(proxy_url,None,None)} else {(proxy_url,proxy_pool_id,proxy_pool_node_id)};
       let proxy_via_relay = if proxy_pool_id.is_none() && proxy_url.is_some() {
         item_obj
           .get("proxyViaRelay")

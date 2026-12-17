@@ -293,6 +293,9 @@ fn needs_local_bridge(proxy: &url::Url) -> bool {
 }
 
 pub fn resolve_local_http_proxy(upstream: &url::Url) -> Result<url::Url, String> {
+  if upstream.scheme() == "ssh" {
+    return Err("Jalur VPS SSH hanya untuk sesi WebView Android; chat ringan diblokir agar IP asli tidak bocor. Buka akun lewat WebView.".to_string());
+  }
   if !needs_local_bridge(upstream) {
     return Ok(upstream.clone());
   }

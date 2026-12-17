@@ -172,7 +172,7 @@ export interface AccountRecord {
   proxyViaRelay?: boolean;
   proxyPoolId?: string | null;
   proxyPoolNodeId?: string | null;
-  routeMode?: "proxy" | "vpn" | null;
+  routeMode?: "proxy" | "vpn" | "ssh" | null;
   timezone: string | null;
   avatarUrl: string | null;
   customAvatarUrl?: string | null;

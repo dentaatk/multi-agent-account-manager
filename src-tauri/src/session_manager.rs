@@ -6424,14 +6424,14 @@ impl SessionManager {
     route_mode: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
-    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), _=>None };
+    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), Some("ssh")=>Some("ssh".to_string()), _=>None };
     let trimmed = raw_alias.trim();
     let (alias, auto_alias) = if trimmed.is_empty() {
       ("Akun belum login".to_string(), true)
     } else {
       (trimmed.to_string(), false)
     };
-    let clean_pool_id = if route_mode.as_deref()==Some("vpn") { None } else { raw_proxy_pool_id
+    let clean_pool_id = if matches!(route_mode.as_deref(), Some("vpn")|Some("ssh")) { None } else { raw_proxy_pool_id
       .map(str::trim)
       .filter(|s| !s.is_empty())
       .map(ToString::to_string) };
@@ -6798,7 +6798,7 @@ impl SessionManager {
     route_mode: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
-    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), _=>None };
+    let route_mode = match route_mode.map(str::trim) { Some("vpn")=>Some("vpn".to_string()), Some("proxy")=>Some("proxy".to_string()), Some("ssh")=>Some("ssh".to_string()), _=>None };
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
     let alias = raw_alias.trim();
     if alias.is_empty()
@@ -6868,6 +6868,7 @@ impl SessionManager {
 
     if route_mode.is_some() { updated.route_mode = route_mode.clone(); }
     if updated.route_mode.as_deref()==Some("vpn") { updated.proxy_url=None; updated.proxy_pool_id=None; updated.proxy_pool_node_id=None; updated.proxy_via_relay=false; }
+    if updated.route_mode.as_deref()==Some("ssh") { updated.proxy_pool_id=None; updated.proxy_pool_node_id=None; updated.proxy_via_relay=false; }
     if let Some(via) = proxy_via_relay {
       updated.proxy_via_relay = via && updated.proxy_pool_id.is_none() && updated.proxy_url.is_some();
     } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() {
