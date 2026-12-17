@@ -19,4 +19,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -R apk
-          gh release upload v1.0.0 apk/*.apk --repo ${{ github.repository }} --clobber
+          cp apk/*.apk account-manager-android-arm64-release.apk
+          gh release upload v1.0.0 account-manager-android-arm64-release.apk --repo ${{ github.repository }} --clobber
