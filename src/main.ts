@@ -367,7 +367,7 @@ function clampPct(p: number | null | undefined): number | null {
 }
 function safeMediaUrl(raw: string): string {
   const u = (raw || "").trim();
-  return /^(https:\/\/|data:image\/|data:video\/|blob:)/i.test(u) ? u : "";
+  return /^(https?:\/\/|data:image\/|data:video\/|data:audio\/|blob:)/i.test(u) ? u : "";
 }
 
 const lightweightDownloadsInFlight = new Set<string>();
@@ -385,7 +385,7 @@ function renderLightweightMediaHtml(msgId: string, m: GroupMediaAttachment, medi
   if (m.kind === "image" && safeUrl) {
     preview = `<img class="group-media-img" src="${escapeHtml(safeUrl)}" alt="${escapeHtml(label)}" loading="lazy" />`;
   } else if (m.kind === "video" && safeUrl) {
-    preview = `<video class="group-media-video" src="${escapeHtml(safeUrl)}" controls preload="metadata"></video>`;
+    preview = `<video class="group-media-video" src="${escapeHtml(safeUrl)}" controls playsinline preload="metadata"></video>`;
   } else if (m.kind === "audio" && safeUrl) {
     preview = `<audio class="group-media-audio" src="${escapeHtml(safeUrl)}" controls preload="metadata"></audio>`;
   } else {

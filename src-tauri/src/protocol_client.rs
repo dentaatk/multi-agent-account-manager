@@ -154,19 +154,41 @@ pub fn extract_markdown_media(text: &str) -> Vec<GroupMediaAttachment> {
             .trim_matches(['<', '>']);
           if (url.starts_with("https://")
             || url.starts_with("http://")
-            || url.starts_with("data:image/"))
+            || url.starts_with("sandbox://")
+            || url.starts_with("data:image/")
+            || url.starts_with("data:video/")
+            || url.starts_with("data:audio/"))
             && seen.insert(url.to_string())
           {
             let lower = url.to_ascii_lowercase();
-            let kind = if lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov") {
-              "video"
+            let clean = lower.split(['?', '#']).next().unwrap_or("");
+            let (kind, mime_type) = if clean.ends_with(".mp4") || clean.ends_with(".m4v") {
+              ("video", Some("video/mp4"))
+            } else if clean.ends_with(".webm") {
+              ("video", Some("video/webm"))
+            } else if clean.ends_with(".mov") {
+              ("video", Some("video/quicktime"))
+            } else if clean.ends_with(".mkv") {
+              ("video", Some("video/x-matroska"))
+            } else if clean.ends_with(".mp3") {
+              ("audio", Some("audio/mpeg"))
+            } else if clean.ends_with(".wav") {
+              ("audio", Some("audio/wav"))
+            } else if clean.ends_with(".m4a") {
+              ("audio", Some("audio/mp4"))
+            } else if clean.ends_with(".ogg") {
+              ("audio", Some("audio/ogg"))
+            } else if lower.starts_with("data:video/") {
+              ("video", None)
+            } else if lower.starts_with("data:audio/") {
+              ("audio", None)
             } else {
-              "image"
+              ("image", None)
             };
             out.push(GroupMediaAttachment {
               kind: kind.to_string(),
               url: url.to_string(),
-              mime_type: None,
+              mime_type: mime_type.map(str::to_string),
               name: if alt.is_empty() { None } else { Some(alt.to_string()) },
             });
           }

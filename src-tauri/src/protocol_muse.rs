@@ -1054,6 +1054,25 @@ impl MuseNoiseConn {
     body: &[u8],
     timeout: Duration,
   ) -> Result<(u64, Value), String> {
+    let (status, resp_bytes) = self.unary_bytes(service, verb, path, body, timeout).await?;
+    let json_val = if resp_bytes.is_empty() {
+      Value::Null
+    } else {
+      serde_json::from_slice::<Value>(&resp_bytes).unwrap_or_else(|_| {
+        Value::String(String::from_utf8_lossy(&resp_bytes).to_string())
+      })
+    };
+    Ok((status, json_val))
+  }
+
+  async fn unary_bytes(
+    &mut self,
+    service: u64,
+    verb: &str,
+    path: &str,
+    body: &[u8],
+    timeout: Duration,
+  ) -> Result<(u64, Vec<u8>), String> {
     let target_sid = self.alloc_stream_id();
     self
       .send_request_with_id(target_sid, service, verb, path, body)
@@ -1115,14 +1134,7 @@ impl MuseNoiseConn {
       }
     }
 
-    let json_val = if resp_bytes.is_empty() {
-      Value::Null
-    } else {
-      serde_json::from_slice::<Value>(&resp_bytes).unwrap_or_else(|_| {
-        Value::String(String::from_utf8_lossy(&resp_bytes).to_string())
-      })
-    };
-    Ok((resp_status, json_val))
+    Ok((resp_status, resp_bytes))
   }
 
   async fn fetch_pending_approval(
@@ -1620,9 +1632,492 @@ fn muse_message_done_has_pending_work(payload: &Value) -> bool {
   false
 }
 
+#[derive(Debug, Clone)]
+struct MuseMediaCandidate {
+  target: String,
+  kind: String,
+  mime_type: Option<String>,
+  name: Option<String>,
+}
+
+fn muse_media_ext(target: &str) -> String {
+  let clean = target.split(['?', '#']).next().unwrap_or(target);
+  clean
+    .rsplit('.')
+    .next()
+    .filter(|ext| ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+    .unwrap_or("")
+    .to_ascii_lowercase()
+}
+
+fn muse_mime_for_ext(ext: &str) -> Option<&'static str> {
+  Some(match ext {
+    "mp4" | "m4v" => "video/mp4",
+    "mov" => "video/quicktime",
+    "webm" => "video/webm",
+    "mkv" => "video/x-matroska",
+    "mp3" => "audio/mpeg",
+    "wav" => "audio/wav",
+    "m4a" => "audio/mp4",
+    "ogg" => "audio/ogg",
+    "png" => "image/png",
+    "jpg" | "jpeg" => "image/jpeg",
+    "webp" => "image/webp",
+    "gif" => "image/gif",
+    "svg" => "image/svg+xml",
+    "pdf" => "application/pdf",
+    "zip" => "application/zip",
+    _ => return None,
+  })
+}
+
+fn classify_muse_media(
+  part_type: &str,
+  mime_type: Option<&str>,
+  target: &str,
+) -> Option<&'static str> {
+  let ext = muse_media_ext(target);
+  // Ekstensi/mime lebih bisa dipercaya daripada type generik: file .mp4
+  // yang datang sebagai type "file"/"media" tetap video, bukan gambar.
+  match ext.as_str() {
+    "mp4" | "mov" | "webm" | "m4v" | "mkv" => return Some("video"),
+    "mp3" | "wav" | "m4a" | "ogg" => return Some("audio"),
+    "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => return Some("image"),
+    "pdf" | "zip" | "rar" | "7z" | "tar" | "gz" | "doc" | "docx" | "xls" | "xlsx"
+    | "ppt" | "pptx" | "apk" => return Some("file"),
+    _ => {}
+  }
+  if let Some(mime) = mime_type.map(|m| m.trim().to_ascii_lowercase()) {
+    if mime.starts_with("video/") {
+      return Some("video");
+    }
+    if mime.starts_with("audio/") {
+      return Some("audio");
+    }
+    if mime.starts_with("image/") {
+      return Some("image");
+    }
+  }
+  let low_type = part_type.trim().to_ascii_lowercase();
+  if low_type.contains("video") {
+    Some("video")
+  } else if low_type.contains("audio") || low_type.contains("voice") {
+    Some("audio")
+  } else if low_type.contains("image") || low_type.contains("photo") {
+    Some("image")
+  } else if low_type.contains("file")
+    || low_type.contains("attachment")
+    || low_type.contains("document")
+  {
+    Some("file")
+  } else {
+    None
+  }
+}
+
+fn muse_media_target_is_plausible(target: &str) -> bool {
+  let t = target.trim();
+  t.starts_with("https://")
+    || t.starts_with("http://")
+    || t.starts_with("data:")
+    || t.starts_with("sandbox://")
+    || t.starts_with("workspace/")
+    || t.starts_with("/workspace/")
+    || t.starts_with("~/workspace/")
+    || (t.contains('/') && !muse_media_ext(t).is_empty())
+}
+
+fn collect_muse_media_candidates(
+  value: &Value,
+  out: &mut Vec<MuseMediaCandidate>,
+  depth: usize,
+) {
+  if depth > 8 {
+    return;
+  }
+  match value {
+    Value::Array(items) => {
+      for item in items {
+        collect_muse_media_candidates(item, out, depth + 1);
+      }
+    }
+    Value::Object(map) => {
+      let part_type = ["type", "kind", "media_kind"]
+        .iter()
+        .find_map(|k| map.get(*k).and_then(|v| v.as_str()))
+        .unwrap_or("");
+      let mime_type = ["mime_type", "mimeType", "mime", "content_type", "contentType"]
+        .iter()
+        .find_map(|k| map.get(*k).and_then(|v| v.as_str()))
+        .or_else(|| {
+          map.get("media_type")
+            .and_then(|v| v.as_str())
+            .filter(|s| s.contains('/'))
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+      let name = ["filename", "file_name", "name", "title", "label"]
+        .iter()
+        .find_map(|k| map.get(*k).and_then(|v| v.as_str()))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+      let mut found_here = false;
+      for key in [
+        "url",
+        "image_url",
+        "video_url",
+        "audio_url",
+        "file_url",
+        "download_url",
+        "href",
+        "src",
+        "path",
+        "file_path",
+        "sandbox_path",
+      ] {
+        let Some(raw) = map.get(key) else { continue };
+        let target = match raw {
+          Value::String(s) => Some(s.trim().to_string()),
+          Value::Object(inner) => ["url", "href", "src", "path"]
+            .iter()
+            .find_map(|k| inner.get(*k).and_then(|v| v.as_str()))
+            .map(|s| s.trim().to_string()),
+          _ => None,
+        };
+        let Some(target) = target.filter(|s| !s.is_empty()) else {
+          continue;
+        };
+        if !muse_media_target_is_plausible(&target) {
+          continue;
+        }
+        // image_url/video_url sudah menyatakan jenisnya sendiri.
+        let implied_type = if key == "image_url" {
+          "image"
+        } else if key == "video_url" {
+          "video"
+        } else if key == "audio_url" {
+          "audio"
+        } else {
+          part_type
+        };
+        if let Some(kind) = classify_muse_media(implied_type, mime_type.as_deref(), &target) {
+          if !out.iter().any(|c| c.target == target) {
+            out.push(MuseMediaCandidate {
+              target,
+              kind: kind.to_string(),
+              mime_type: mime_type.clone(),
+              name: name.clone(),
+            });
+          }
+          found_here = true;
+        }
+      }
+      if found_here {
+        return;
+      }
+      for (key, child) in map {
+        // Jangan ambil URL dari prompt/input tool; hasil media ada di
+        // bagian file/media/tool_result, bukan di argumen panggilan tool.
+        if matches!(key.as_str(), "text" | "input" | "prompt" | "arguments") {
+          continue;
+        }
+        collect_muse_media_candidates(child, out, depth + 1);
+      }
+    }
+    _ => {}
+  }
+}
+
+fn extract_muse_text_media_candidates(text: &str) -> Vec<MuseMediaCandidate> {
+  let mut out: Vec<MuseMediaCandidate> = Vec::new();
+  let mut push_target = |target: &str, alt: Option<&str>, out: &mut Vec<MuseMediaCandidate>| {
+    let target = target
+      .trim()
+      .trim_matches(['<', '>', '"', '\'', '(', ')', '[', ']']);
+    if !muse_media_target_is_plausible(target) {
+      return;
+    }
+    if let Some(kind) = classify_muse_media("", None, target) {
+      if !out.iter().any(|c| c.target == target) {
+        out.push(MuseMediaCandidate {
+          target: target.to_string(),
+          kind: kind.to_string(),
+          mime_type: None,
+          name: alt
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        });
+      }
+    }
+  };
+
+  // Markdown ![alt](target) dan [alt](target), termasuk sandbox://.
+  let bytes = text.as_bytes();
+  let mut i = 0usize;
+  while i < bytes.len() {
+    if bytes[i] == b'[' {
+      if let Some(close_rel) = text[i..].find("](") {
+        let alt = &text[i + 1..i + close_rel];
+        let url_start = i + close_rel + 2;
+        if let Some(close_paren) = text[url_start..].find(')') {
+          let raw = text[url_start..url_start + close_paren].trim();
+          let target = raw.split_whitespace().next().unwrap_or("");
+          push_target(target, Some(alt), &mut out);
+          i = url_start + close_paren + 1;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  // Tautan sandbox telanjang di teks.
+  for token in text.split_whitespace() {
+    if token.contains("sandbox://") {
+      if let Some(start) = token.find("sandbox://") {
+        push_target(&token[start..], None, &mut out);
+      }
+    }
+  }
+  out
+}
+
+fn normalize_muse_rel_path(target: &str) -> Option<String> {
+  let mut rel = target.trim().to_string();
+  if let Some(rest) = rel.strip_prefix("sandbox://") {
+    rel = rest.to_string();
+  }
+  if let Some(rest) = rel.strip_prefix("~/") {
+    rel = rest.to_string();
+  }
+  rel = rel.trim_start_matches('/').to_string();
+  if !rel.starts_with("workspace/") {
+    if let Some(pos) = rel.find("workspace/") {
+      rel = rel[pos..].to_string();
+    } else {
+      return None;
+    }
+  }
+  if rel.contains("..") {
+    return None;
+  }
+  Some(rel)
+}
+
+fn encode_muse_path(rel: &str) -> String {
+  rel
+    .split('/')
+    .map(|seg| {
+      seg.bytes()
+        .map(|b| match b {
+          b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+            (b as char).to_string()
+          }
+          _ => format!("%{b:02X}"),
+        })
+        .collect::<String>()
+    })
+    .collect::<Vec<_>>()
+    .join("/")
+}
+
+fn muse_media_cap_bytes(kind: &str) -> usize {
+  match kind {
+    "image" => 4 * 1024 * 1024,
+    "audio" => 16 * 1024 * 1024,
+    _ => 32 * 1024 * 1024,
+  }
+}
+
+fn muse_bytes_look_like_error_page(bytes: &[u8]) -> bool {
+  let head: String = bytes
+    .iter()
+    .take(128)
+    .map(|b| (*b as char).to_ascii_lowercase())
+    .collect();
+  let head = head.trim_start();
+  head.starts_with("<!doctype")
+    || head.starts_with("<html")
+    || head.starts_with("{\"error")
+    || head.starts_with("{\"message")
+}
+
+async fn fetch_muse_media_data_url(
+  client: &reqwest::Client,
+  cookie_header: &str,
+  url: &str,
+  candidate: &MuseMediaCandidate,
+) -> Option<String> {
+  let cap = muse_media_cap_bytes(&candidate.kind);
+  let mut req = client
+    .get(url)
+    .header(reqwest::header::ORIGIN, MUSE_ORIGIN)
+    .header(reqwest::header::REFERER, "https://muse.ai/")
+    .header(reqwest::header::ACCEPT, "*/*");
+  if !cookie_header.trim().is_empty() {
+    req = req.header(reqwest::header::COOKIE, cookie_header);
+  }
+  let resp = req.send().await.ok()?;
+  if !resp.status().is_success() {
+    return None;
+  }
+  let content_type = resp
+    .headers()
+    .get(reqwest::header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .map(|s| s.split(';').next().unwrap_or(s).trim().to_ascii_lowercase())
+    .filter(|s| !s.is_empty());
+  if let Some(ct) = content_type.as_deref() {
+    if ct.starts_with("text/html") || ct.starts_with("application/json") {
+      return None;
+    }
+  }
+  if resp.content_length().is_some_and(|len| len as usize > cap) {
+    return None;
+  }
+  let bytes = resp.bytes().await.ok()?;
+  if bytes.is_empty() || bytes.len() > cap || muse_bytes_look_like_error_page(&bytes) {
+    return None;
+  }
+  let mime = content_type
+    .filter(|ct| ct.contains('/'))
+    .or_else(|| candidate.mime_type.clone())
+    .or_else(|| muse_mime_for_ext(&muse_media_ext(&candidate.target)).map(str::to_string))
+    .unwrap_or_else(|| "application/octet-stream".to_string());
+  let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+  Some(format!("data:{mime};base64,{b64}"))
+}
+
+async fn resolve_muse_media_candidate(
+  conn: &mut MuseNoiseConn,
+  client: &reqwest::Client,
+  cookie_header: &str,
+  candidate: &MuseMediaCandidate,
+) -> Option<GroupMediaAttachment> {
+  let target = candidate.target.trim();
+  let ext = muse_media_ext(target);
+  let mime_type = candidate
+    .mime_type
+    .clone()
+    .or_else(|| muse_mime_for_ext(&ext).map(str::to_string));
+  let name = candidate.name.clone().or_else(|| {
+    target
+      .split(['?', '#'])
+      .next()
+      .unwrap_or(target)
+      .rsplit('/')
+      .next()
+      .map(|s| s.to_string())
+      .filter(|s| !s.is_empty() && s.contains('.'))
+  });
+  let make = |url: String| GroupMediaAttachment {
+    kind: candidate.kind.clone(),
+    url,
+    mime_type: mime_type.clone(),
+    name: name.clone(),
+  };
+
+  if target.starts_with("data:") {
+    return Some(make(target.to_string()));
+  }
+  if target.starts_with("https://") || target.starts_with("http://") {
+    if target.contains("/fs/raw/") {
+      if let Some(data_url) =
+        fetch_muse_media_data_url(client, cookie_header, target, candidate).await
+      {
+        return Some(make(data_url));
+      }
+      return Some(make(target.to_string()));
+    }
+    if candidate.kind == "image" {
+      let final_url = fetch_media_as_data_url(
+        client,
+        cookie_header,
+        target,
+        "image/png",
+        4 * 1024 * 1024,
+      )
+      .await
+      .unwrap_or_else(|| target.to_string());
+      return Some(make(final_url));
+    }
+    return Some(make(target.to_string()));
+  }
+
+  // file_ref/path/sandbox://: file ada di workspace Muse, bukan URL publik.
+  // Ambil isinya supaya bisa diputar dan diunduh di Mode Ringan.
+  let rel = normalize_muse_rel_path(target)?;
+  let raw_url = format!("{MUSE_ORIGIN}/fs/raw/{}", encode_muse_path(&rel));
+  if let Some(data_url) =
+    fetch_muse_media_data_url(client, cookie_header, &raw_url, candidate).await
+  {
+    return Some(make(data_url));
+  }
+  // Jalur daemon: /fs/read JSON base64.
+  let read_body = serde_json::json!({ "path": format!("/{rel}") }).to_string();
+  if let Ok((status, val)) = conn
+    .unary_json(
+      SERVICE_DAEMON,
+      "POST",
+      "/fs/read",
+      read_body.as_bytes(),
+      Duration::from_secs(25),
+    )
+    .await
+  {
+    if (200..300).contains(&status) {
+      let b64 = ["data_base64", "content_base64", "base64", "data", "content"]
+        .iter()
+        .find_map(|k| val.get(*k).and_then(|v| v.as_str()))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+      if let Some(b64) = b64 {
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&b64) {
+          if !bytes.is_empty()
+            && bytes.len() <= muse_media_cap_bytes(&candidate.kind)
+            && !muse_bytes_look_like_error_page(&bytes)
+          {
+            let mime = mime_type
+              .clone()
+              .unwrap_or_else(|| "application/octet-stream".to_string());
+            return Some(make(format!("data:{mime};base64,{b64}")));
+          }
+        }
+      }
+    }
+  }
+  // Jalur daemon: /fs/raw/<path> biner.
+  if let Ok((status, bytes)) = conn
+    .unary_bytes(
+      SERVICE_DAEMON,
+      "GET",
+      &format!("/fs/raw/{}", encode_muse_path(&rel)),
+      &[],
+      Duration::from_secs(25),
+    )
+    .await
+  {
+    if (200..300).contains(&status)
+      && !bytes.is_empty()
+      && bytes.len() <= muse_media_cap_bytes(&candidate.kind)
+      && !muse_bytes_look_like_error_page(&bytes)
+    {
+      let mime = mime_type
+        .clone()
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+      let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+      return Some(make(format!("data:{mime};base64,{b64}")));
+    }
+  }
+  // Tetap tampilkan kartunya dengan tombol unduh; backend unduhan akan
+  // mencoba URL raw ini memakai cookie akun.
+  Some(make(raw_url))
+}
+
 struct MuseStreamState {
   reply_text: String,
   media: Vec<GroupMediaAttachment>,
+  seen_media_targets: HashSet<String>,
   last_emit_at: Instant,
   last_emit_len: usize,
   last_text_at: Instant,
@@ -1720,68 +2215,54 @@ async fn process_muse_event_line(
     "delta.message_done" => {
       let mut msg_text = String::new();
       let mut extra_links: Vec<String> = Vec::new();
+      let mut candidates: Vec<MuseMediaCandidate> = Vec::new();
       if let Some(msgs) = payload
         .get("transcript")
         .and_then(|t| t.get("messages"))
         .and_then(|m| m.as_array())
       {
-        for m in msgs.iter().rev() {
-          if m.get("role").and_then(|r| r.as_str()) == Some("assistant") {
-            if let Some(parts) = m.get("content").and_then(|c| c.as_array()) {
-              for p in parts {
-                if !state.cur_msg_has_text {
-                  if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
-                    msg_text.push_str(t);
-                  }
+        // Media bisa datang sebagai pesan asisten terpisah sebelum teks
+        // terakhir dalam giliran yang sama. Pindai semua pesan asisten
+        // setelah pesan pengguna terakhir, bukan cuma yang paling akhir,
+        // supaya video tidak hilang; riwayat lama tidak ikut terbawa.
+        let turn_start = msgs
+          .iter()
+          .rposition(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+          .map(|idx| idx + 1)
+          .unwrap_or(0);
+        let mut latest_assistant_seen = false;
+        for m in msgs[turn_start..].iter().rev() {
+          if m.get("role").and_then(|r| r.as_str()) != Some("assistant") {
+            continue;
+          }
+          let is_latest = !latest_assistant_seen;
+          latest_assistant_seen = true;
+          if let Some(parts) = m.get("content").and_then(|c| c.as_array()) {
+            for part in parts {
+              if is_latest && !state.cur_msg_has_text {
+                if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+                  msg_text.push_str(t);
                 }
-                if let Some(url) = p
+              }
+              collect_muse_media_candidates(part, &mut candidates, 0);
+              if is_latest {
+                if let Some(url) = part
                   .get("url")
-                  .or_else(|| p.get("image_url"))
-                  .or_else(|| p.get("href"))
+                  .or_else(|| part.get("href"))
                   .and_then(|v| v.as_str())
                   .map(str::trim)
                   .filter(|s| !s.is_empty())
                 {
-                  let ptype = p
-                    .get("type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                  let url_low = url.to_ascii_lowercase();
-                  let is_media_ext = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm"]
-                    .iter()
-                    .any(|ext| url_low.split(['?', '#']).next().unwrap_or("").ends_with(ext));
-                  let is_media = ptype == "image"
-                    || ptype == "video"
-                    || p.get("image_url").is_some()
-                    || url.contains("/fs/raw/")
-                    || is_media_ext;
-                  if is_media {
-                    let kind = if ptype == "video" { "video" } else { "image" };
-                    let final_url = if kind == "image" {
-                      fetch_media_as_data_url(client, cookie_header, url, "image/png", 4 * 1024 * 1024)
-                        .await
-                        .unwrap_or_else(|| url.to_string())
-                    } else {
-                      url.to_string()
-                    };
-                    if !state.media.iter().any(|existing| existing.url == final_url) {
-                      state.media.push(GroupMediaAttachment {
-                        kind: kind.to_string(),
-                        url: final_url,
-                        mime_type: None,
-                        name: None,
-                      });
-                    }
-                  } else if (url.starts_with("http://") || url.starts_with("https://"))
+                  let is_media = candidates.iter().any(|c| c.target == url);
+                  if !is_media
+                    && (url.starts_with("http://") || url.starts_with("https://"))
                     && !state.reply_text.contains(url)
                     && !msg_text.contains(url)
                   {
-                    let label = p
+                    let label = part
                       .get("title")
-                      .or_else(|| p.get("label"))
-                      .or_else(|| p.get("name"))
-                      .or_else(|| p.get("text"))
+                      .or_else(|| part.get("label"))
+                      .or_else(|| part.get("name"))
                       .and_then(|v| v.as_str())
                       .map(|s| s.replace(['[', ']'], "").trim().to_string())
                       .filter(|s| !s.is_empty() && s != url);
@@ -1796,7 +2277,30 @@ async fn process_muse_event_line(
                 }
               }
             }
-            break;
+          } else if let Some(content) = m.get("content") {
+            collect_muse_media_candidates(content, &mut candidates, 0);
+          }
+        }
+      }
+      // Video/gambar juga sering hanya disebut di teks sebagai markdown
+      // sandbox://workspace/...mp4, tanpa bagian media terstruktur.
+      for cand in extract_muse_text_media_candidates(&msg_text)
+        .into_iter()
+        .chain(extract_muse_text_media_candidates(&state.reply_text))
+      {
+        if !candidates.iter().any(|c| c.target == cand.target) {
+          candidates.push(cand);
+        }
+      }
+      for cand in candidates {
+        if !state.seen_media_targets.insert(cand.target.clone()) {
+          continue;
+        }
+        if let Some(media) =
+          resolve_muse_media_candidate(conn, client, cookie_header, &cand).await
+        {
+          if !state.media.iter().any(|existing| existing.url == media.url) {
+            state.media.push(media);
           }
         }
       }
@@ -1850,6 +2354,31 @@ async fn process_muse_event_line(
     }
     _ => {
       let ev_low = ev_name.to_ascii_lowercase();
+      // Media kadang dikirim sebagai event tersendiri, bukan di
+      // transcript message_done.
+      if ev_low.contains("media")
+        || ev_low.contains("attachment")
+        || ev_low.contains("video")
+        || ev_low.contains("file")
+      {
+        let mut candidates = Vec::new();
+        collect_muse_media_candidates(payload, &mut candidates, 0);
+        for cand in candidates {
+          if !state.seen_media_targets.insert(cand.target.clone()) {
+            continue;
+          }
+          if let Some(media) =
+            resolve_muse_media_candidate(conn, client, cookie_header, &cand).await
+          {
+            if !state.media.iter().any(|existing| existing.url == media.url) {
+              state.media.push(media);
+            }
+          }
+        }
+        if !state.media.is_empty() {
+          state.settle_deadline = None;
+        }
+      }
       if ev_low.starts_with("tool.")
         || ev_low.contains("tool_call")
         || ev_low.contains("tool_use")
@@ -1941,6 +2470,7 @@ async fn stream_muse_reply(
   let mut state = MuseStreamState {
     reply_text: String::new(),
     media: Vec::new(),
+    seen_media_targets: HashSet::new(),
     last_emit_at: Instant::now(),
     last_emit_len: 0,
     last_text_at: Instant::now(),
@@ -2273,6 +2803,49 @@ mod tests {
     assert_eq!(resolve_noise_ws_url("vm-123.internal").as_str(), DEFAULT_MUSE_NOISE_WS);
     assert_eq!(resolve_noise_ws_url("10.0.0.5:8080").as_str(), DEFAULT_MUSE_NOISE_WS);
     assert_eq!(resolve_noise_ws_url("").as_str(), DEFAULT_MUSE_NOISE_WS);
+  }
+
+  #[test]
+  fn collect_muse_media_finds_video_file_ref_and_nested_media() {
+    let part = serde_json::json!({
+      "type": "file_ref",
+      "mime_type": "video/mp4",
+      "path": "workspace/video-ceo.mp4",
+      "filename": "video-ceo.mp4"
+    });
+    let mut out = Vec::new();
+    collect_muse_media_candidates(&part, &mut out, 0);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].kind, "video");
+    assert_eq!(out[0].target, "workspace/video-ceo.mp4");
+
+    let nested = serde_json::json!({
+      "type": "media",
+      "media": { "kind": "video", "url": "https://cdn.example.com/clip.mp4?sig=1" }
+    });
+    let mut out = Vec::new();
+    collect_muse_media_candidates(&nested, &mut out, 0);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].kind, "video");
+
+    // .mp4 sebagai type file generik tetap video, bukan gambar.
+    assert_eq!(
+      classify_muse_media("file", None, "https://cdn.example.com/a.mp4"),
+      Some("video")
+    );
+    assert_eq!(
+      normalize_muse_rel_path("sandbox://workspace/a/b.mp4").as_deref(),
+      Some("workspace/a/b.mp4")
+    );
+  }
+
+  #[test]
+  fn extract_muse_text_media_finds_sandbox_video_markdown() {
+    let text = "Ini videonya bro.\n\n![video CEO](sandbox://workspace/drama-ceo.mp4)";
+    let out = extract_muse_text_media_candidates(text);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].kind, "video");
+    assert_eq!(out[0].target, "sandbox://workspace/drama-ceo.mp4");
   }
 
   #[test]

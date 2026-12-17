@@ -12627,10 +12627,18 @@ impl SessionManager {
 
       match outcome_opt.unwrap() {
         crate::protocol_client::ProtocolOutcome::Ok(reply) => {
-          let media = if reply.media.is_empty() {
+          // Media yang hanya disebut sebagai markdown di teks tetap
+          // ditampilkan, tidak hilang begitu saja.
+          let mut merged_media = reply.media;
+          for item in crate::protocol_client::extract_markdown_media(&reply.text) {
+            if !merged_media.iter().any(|m| m.url == item.url) {
+              merged_media.push(item);
+            }
+          }
+          let media = if merged_media.is_empty() {
             None
           } else {
-            Some(reply.media)
+            Some(merged_media)
           };
           if let Some((last_ev_id, user_rid, asst_rid)) = cue_meta {
             let mut locked = mgr.inner.lock().await;
@@ -13214,10 +13222,18 @@ impl SessionManager {
       match outcome_opt.unwrap() {
         crate::protocol_client::ProtocolOutcome::Ok(reply) => {
           let final_text = merge_protocol_reply_text(&base_text, &reply.text);
-          let media = if reply.media.is_empty() {
+          // Media yang hanya disebut sebagai markdown di teks tetap
+          // ditampilkan, tidak hilang begitu saja.
+          let mut merged_media = reply.media;
+          for item in crate::protocol_client::extract_markdown_media(&reply.text) {
+            if !merged_media.iter().any(|m| m.url == item.url) {
+              merged_media.push(item);
+            }
+          }
+          let media = if merged_media.is_empty() {
             None
           } else {
-            Some(reply.media)
+            Some(merged_media)
           };
           mgr
             .update_direct_reply(
