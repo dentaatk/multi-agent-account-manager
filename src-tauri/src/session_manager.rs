@@ -1740,12 +1740,15 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
     }
     if (host === 'cue.im' || host.endsWith('.cue.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      if (path === '/' || path === '') {
-        if (!hasCueTok) {
-          location.replace('/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=' + encodeURIComponent('https://cue.im/login-success?desktopAgents=1&agentsScheme=cue'));
-          return makeLoggedOut(false);
-        }
-        location.replace('/login-success?desktopAgents=1&agentsScheme=cue');
+      // '/' landing marketing, '/login-success' halaman callback token
+      // Ringan: dua-duanya bukan web app, teruskan ke pintu login web.
+      // Jangan laporkan logout: cookie sesi bisa saja masih sah dan
+      // halaman login meneruskan sendiri ke web app.
+      if (path === '/' || path === '' || path === '/login-success') {
+        location.replace('/login');
+        return makeLoading();
+      }
+      if (hasCueTok && /^\/(?:login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return makeLoading();
       }
       if (!hasCueTok && !/^\/(?:login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
@@ -11327,11 +11330,14 @@ impl SessionManager {
       && Self::effective_chat_mode_ringan(acc)
   }
 
-  // Alamat web asli akun: Cue yang sudah login masuk cue.im langsung,
-  // bukan halaman login desktop (entry_url) yang bisa muter.
+  // Alamat web asli akun Cue: cue.im/ itu landing marketing ("Unduh
+  // untuk Android" di HP), bukan web app. Pintu web aslinya halaman
+  // login: cookie sesi ada -> Cue meneruskan ke web app, belum login
+  // -> form sign-in. entry_url desktopAgents itu alur tangkap token
+  // mode Ringan (login-success -> cue://), jangan dipakai mode Asli.
   fn web_entry_url(spec: &crate::providers::ProviderSpec, acc: &AccountRecord) -> String {
-    if acc.provider_id.is_cue() && acc.auth_state == AuthState::Authenticated {
-      spec.info.homepage_url.clone()
+    if acc.provider_id.is_cue() {
+      "https://cue.im/login".to_string()
     } else {
       spec.info.entry_url.clone()
     }
@@ -16431,7 +16437,7 @@ impl SessionManager {
                       let _ = wv.navigate(u);
                     }
                   } else if key.provider_id.is_cue() {
-                    if let Ok(u) = Url::parse("https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcue") {
+                    if let Ok(u) = Url::parse("https://cue.im/login") {
                       let _ = wv.navigate(u);
                     }
                   } else if key.provider_id.is_xiaodou() {
@@ -19712,7 +19718,7 @@ impl SessionManager {
                   let _ = main_wv.navigate(u);
                 }
               } else if key.provider_id.is_cue() {
-                if let Ok(u) = Url::parse("https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcue") {
+                if let Ok(u) = Url::parse("https://cue.im/login") {
                   let _ = main_wv.navigate(u);
                 }
               } else if key.provider_id.is_xiaodou() {

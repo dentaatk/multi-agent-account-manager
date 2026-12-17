@@ -766,12 +766,14 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 if (host === 'cue.im' || host.endsWith('.cue.im')) {
                   const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-                  if (path === '/' || path === '') {
-                    if (!hasCueTok) {
-                      location.replace('/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=' + encodeURIComponent('https://cue.im/login-success?desktopAgents=1&agentsScheme=cue'));
-                      return makeLoggedOut();
-                    }
-                    location.replace('/login-success?desktopAgents=1&agentsScheme=cue');
+                  // '/' landing marketing, '/login-success' callback token
+                  // Ringan: bukan web app, teruskan ke pintu login web.
+                  // Jangan laporkan logout, cookie sesi bisa masih sah.
+                  if (path === '/' || path === '' || path === '/login-success') {
+                    location.replace('/login');
+                    return makeLoading();
+                  }
+                  if (hasCueTok && /^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
                     return makeLoading();
                   }
                 }
@@ -2485,9 +2487,11 @@ class AccountWebActivity : AppCompatActivity() {
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                if (spec.providerId == "dot") {
+                if (spec.providerId == "dot" || spec.providerId == "cue") {
                     // chatgpt.com/dots tidak mendukung browser HP (404 dgn UA mobile).
-                    // Samarkan desktop supaya halaman Dot/login ChatGPT terbuka normal.
+                    // cue.im dgn UA mobile cuma landing "Unduh untuk Android",
+                    // halaman login/web app-nya hanya disajikan ke UA desktop.
+                    // Samarkan desktop supaya web aslinya terbuka normal.
                     userAgentString =
                         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
                 } else {

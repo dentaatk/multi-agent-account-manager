@@ -424,6 +424,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   private static let safariUserAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+  // cue.im/chatgpt.com dgn UA mobile cuma landing unduh aplikasi/404;
+  // web aslinya hanya disajikan ke UA desktop.
+  private static let desktopUserAgent =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+  private static func userAgent(providerId: String) -> String {
+    (providerId == "cue" || providerId == "dot") ? desktopUserAgent : safariUserAgent
+  }
 
   init(initialSpec: MobileAccountSessionSpec) {
     self.currentSpec = initialSpec
@@ -622,7 +629,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     wv.navigationDelegate = self
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
-    wv.customUserAgent = Self.safariUserAgent
+    wv.customUserAgent = Self.userAgent(providerId: spec.providerId)
     wv.translatesAutoresizingMaskIntoConstraints = false
     contentContainer.addSubview(wv)
     NSLayoutConstraint.activate([
@@ -864,7 +871,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let popup = WKWebView(frame: .zero, configuration: configuration)
     popup.navigationDelegate = self
     popup.uiDelegate = self
-    popup.customUserAgent = Self.safariUserAgent
+    popup.customUserAgent = Self.userAgent(providerId: currentSpec.providerId)
     popup.translatesAutoresizingMaskIntoConstraints = false
     popupWebSlot.addSubview(popup)
     NSLayoutConstraint.activate([
@@ -975,7 +982,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
               self.mainWebView?.load(URLRequest(url: logoutUrl))
             } else if spec.providerId == "hark", let loginUrl = URL(string: "https://app.hark.com/login") {
               self.mainWebView?.load(URLRequest(url: loginUrl))
-            } else if spec.providerId == "cue", let loginUrl = URL(string: "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcue") {
+            } else if spec.providerId == "cue", let loginUrl = URL(string: "https://cue.im/login") {
               self.mainWebView?.load(URLRequest(url: loginUrl))
             }
           }
@@ -1322,12 +1329,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     if (host === 'cue.im' || host.endsWith('.cue.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      if (path === '/' || path === '') {
-        if (!hasCueTok) {
-          location.replace('/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=' + encodeURIComponent('https://cue.im/login-success?desktopAgents=1&agentsScheme=cue'));
-          return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
-        }
-        location.replace('/login-success?desktopAgents=1&agentsScheme=cue');
+      if (path === '/' || path === '' || path === '/login-success') {
+        location.replace('/login');
+        return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+      }
+      if (hasCueTok && /^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
     }
