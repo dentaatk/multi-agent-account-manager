@@ -1,29 +1,85 @@
 name: Android temp
-on: workflow_dispatch
-permissions: { contents: write }
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  RELEASE_TAG: v1.0.0
+  ANDROID_APK_ASSET: account-manager-android-arm64-release.apk
 jobs:
-  apk:
+  Android:
     runs-on: ubuntu-latest
-    env: { ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/27.2.12479018 }
+    timeout-minutes: 30
+    env:
+      ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/27.2.12479018
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20' }
+        with:
+          node-version: 20
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: aarch64-linux-android }
-      - run: rustup target add aarch64-linux-android
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
       - run: npm ci
-      - run: npm run tauri -- android init --ci
+      - name: Init Android project
+        run: npm run tauri -- android init --ci
       - name: Icon + label + versionCode + no-minify
         run: |
           python3 scripts/patch-android.py
           sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/; s/isShrinkResources = true/isShrinkResources = false/' src-tauri/gen/android/app/build.gradle.kts
           grep -nE 'versionCode|versionName|isMinify|isShrink|android:label|roundIcon' src-tauri/gen/android/app/build.gradle.kts src-tauri/gen/android/app/src/main/AndroidManifest.xml || true
-      - run: npm run tauri -- android build --apk --target aarch64 --ci
-      - name: Upload APK to release (replace asset)
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Build unsigned arm64 APK
+        run: npm run tauri -- android build --apk --target aarch64 --ci
+      - name: Sign APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          APK=$(find src-tauri/gen/android -name '*-arm64-release.apk' | head -1)
-          echo "APK=$APK"; ls -lh "$APK"
-          cp "$APK" account-manager-android-arm64-release.apk
-          gh release upload v1.0.0 account-manager-android-arm64-release.apk --clobber
+          set -euo pipefail
+          UNSIGNED=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*release-unsigned.apk' | head -n 1)
+          test -n "$UNSIGNED"
+          echo "Unsigned APK: $UNSIGNED"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          mkdir -p dist
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" dist/aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks "$RUNNER_TEMP/release.keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass "pass:$ANDROID_KEY_PASSWORD" --key-pass "pass:$ANDROID_KEY_PASSWORD" --out "dist/$ANDROID_APK_ASSET" dist/aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "dist/$ANDROID_APK_ASSET"
+          "$BUILD_TOOLS/aapt" dump badging "dist/$ANDROID_APK_ASSET" | head -n 5
+          rm -f dist/aligned.apk "$RUNNER_TEMP/release.keystore"
+          ls -lh dist
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-release
+          path: dist/${{ env.ANDROID_APK_ASSET }}
+          if-no-files-found: error
+      - name: Replace release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK="dist/$ANDROID_APK_ASSET"
+          gh release download "$RELEASE_TAG" --pattern latest.json --output latest.json --clobber
+          SHA=$(sha256sum "$APK" | awk '{print $1}')
+          SIZE=$(stat -c%s "$APK")
+          python3 - "$SHA" "$SIZE" <<'PY'
+          import json, sys
+          sha, size = sys.argv[1], int(sys.argv[2])
+          with open('latest.json', encoding='utf-8') as f:
+              data = json.load(f)
+          android = data.setdefault('platforms', {}).setdefault('android-aarch64', {})
+          android['sha256'] = sha
+          android['size'] = size
+          with open('latest.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, indent=2)
+              f.write('\n')
+          PY
+          gh release upload "$RELEASE_TAG" "$APK" latest.json --clobber
