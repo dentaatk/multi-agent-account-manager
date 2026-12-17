@@ -1377,15 +1377,20 @@ class AccountWebActivity : AppCompatActivity() {
     private fun showAccountSwitcher() {
         val spec = currentSpec ?: return
         if (spec.accounts.isEmpty()) return
-        val names = spec.accounts.map {
+        val canRingan = spec.providerId in listOf("muse", "hark", "cue", "xiaodou", "dot")
+        val names = (if (canRingan) listOf("⚡ Mode Ringan") else emptyList()) + spec.accounts.map {
             (if (it.uuid == spec.uuid && it.providerId == spec.providerId) "● " else "○ ") + it.alias + " · " + it.providerName
-        }.toTypedArray()
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle("Pindah akun")
-            .setItems(names) { _, which ->
-                val acc = spec.accounts[which]
-                if (!(acc.uuid == spec.uuid && acc.providerId == spec.providerId)) {
-                    AccountSessionCoordinator.emitSwitchAccountRequested(acc.providerId, acc.uuid)
+            .setItems(names.toTypedArray()) { _, which ->
+                if (canRingan && which == 0) {
+                    AccountSessionCoordinator.emitChatModeRequested(spec.providerId, spec.uuid, true)
+                } else {
+                    val acc = spec.accounts[which - if (canRingan) 1 else 0]
+                    if (!(acc.uuid == spec.uuid && acc.providerId == spec.providerId)) {
+                        AccountSessionCoordinator.emitSwitchAccountRequested(acc.providerId, acc.uuid)
+                    }
                 }
             }
             .setNegativeButton("Batal", null)

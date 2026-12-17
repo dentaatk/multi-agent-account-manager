@@ -3015,9 +3015,7 @@ function renderDesktopDetailDrawer(
   const pinId = `acc:${acc.providerId}:${acc.uuid}`;
   const lightweight = usesNativeDirectStage(acc);
   const presence = resolveAccountPresence(state, acc);
-  const canToggleLightweight =
-    acc.providerId === "muse" &&
-    (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
+  const canToggleLightweight = supportsChatModeChoice(acc);
 
   return `
     <aside class="wx-detail-drawer">
@@ -3028,7 +3026,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name" title="${escapeHtml(acc.alias)}">${escapeHtml(acc.alias)}</span>
             <span class="wx-brand-tag">${escapeHtml(prov?.shortName ?? acc.providerId)}</span>
           </div>
-          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${lightweight ? t("⚡ 轻量原生协议") : acc.providerId !== "muse" && acc.authState === "authenticated" ? "Web asli" : t("网页隔离模式")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${lightweight ? "⚡ Ringan" : "Asli"}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
@@ -3055,7 +3053,7 @@ function renderDesktopDetailDrawer(
           <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("编辑名称 / 代理 / Cookie")}</button>
           ${
             canToggleLightweight
-              ? `<button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${lightweight ? "1" : "0"}" type="button">${lightweight ? t("切换网页隔离模式") : t("切换轻量原生对话")}</button>`
+              ? `<button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${lightweight ? "1" : "0"}" type="button">${lightweight ? "Mode Asli" : "⚡ Mode Ringan"}</button>`
               : ""
           }
           ${
@@ -3134,17 +3132,15 @@ function renderDesktopStageArea(
       : activeAcc.proxyUrl
         ? t("独立代理")
         : "";
-    const supportsLightweight =
-      activeAcc.providerId === "muse" &&
-      (activeAcc.authState === "authenticated" || Boolean(activeAcc.lightweightChat));
+    const supportsLightweight = supportsChatModeChoice(activeAcc);
     const modeHtml = supportsLightweight
       ? `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
-          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("切换到轻量原生协议对话")}" type="button">${tHtml("⚡ 协议")}</button>
-          <span class="wx-mode-opt active">${tHtml("网页")}</span>
+          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="Mode Ringan" type="button">⚡ Ringan</button>
+          <span class="wx-mode-opt active">Asli</span>
         </div>
       `
-      : `<span class="wx-stage-mode-pill webview">${tHtml("网页隔离")}</span>`;
+      : `<span class="wx-stage-mode-pill webview">Asli</span>`;
     return `
       <main class="wx-stage wx-stage-webview">
         <header class="wx-stage-header" data-wx-drag="1">
@@ -5013,10 +5009,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ).join("")}
           </div>
           <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>
-          ${!creating && currentAcc?.providerId === "muse" ? `
+          ${!creating && currentAcc && supportsChatModeChoice(currentAcc) ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
-              <span>${tHtml("原生轻量单聊模式（直接用协议卡片对话并释放右侧 WebView 内存；遇到授权确认或复杂网页操作时可随时切回网页端）")}</span>
+              <span>Mode Ringan (chat ringan, hemat memori). Kosongkan untuk mode Asli (web asli).</span>
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
@@ -6259,7 +6255,7 @@ function renderAccountRowHtml(
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(acc.alias)}">${escapeHtml(acc.alias)}</span>
             ${proxyBadgeHtml}
-            ${acc.providerId === "muse" && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
+            ${effectiveChatMode(acc) === "ringan" ? `<span class="proxy-badge lightweight-pill" title="Mode Ringan">⚡ Ringan</span>` : ""}
             ${shortcutHint}
             ${timezoneBadgeHtml}
             ${alertBadgeHtml}
@@ -6278,8 +6274,8 @@ function renderAccountRowHtml(
           ${!isMobile ? `
             <button class="action-icon-btn ${switching ? "spinning" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-reload-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("强制刷新页面")}" type="button" ${switching ? "disabled" : ""}>${ICON_REFRESH}</button>
           ` : ""}
-          ${acc.providerId === "muse" && (acc.authState === "authenticated" || acc.lightweightChat) ? `
-            <button class="action-icon-btn lightweight-toggle-btn ${acc.lightweightChat ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${acc.lightweightChat ? "1" : "0"}" title="${acc.lightweightChat ? t("当前为原生轻量单聊，点击切回网页端") : t("开启原生轻量单聊（省内存防遮挡）")}" aria-label="${tHtml("切换原生轻量单聊")}" type="button">${ICON_BOLT}</button>
+          ${supportsChatModeChoice(acc) ? `
+            <button class="action-icon-btn lightweight-toggle-btn ${effectiveChatMode(acc) === "ringan" ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${effectiveChatMode(acc) === "ringan" ? "1" : "0"}" title="${effectiveChatMode(acc) === "ringan" ? "Mode Ringan, ketuk ke Asli" : "Mode Asli, ketuk ke Ringan"}" aria-label="Ganti mode Asli/Ringan" type="button">${ICON_BOLT}</button>
           ` : ""}
           ${supportsCookieCopy ? `
             <button class="action-icon-btn copy-cookie-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-copy-cookie-uuid="${escapeHtml(acc.uuid)}" data-copy-label="${tHtml("复制 Cookie")}" aria-label="${tHtml("复制 Cookie")}" type="button">
@@ -6993,18 +6989,15 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
       ${pct !== null ? `<div class="acc-info-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>` : ""}
       ${sub ? `<div class="acc-info-sub">${escapeHtml(sub)}</div>` : ""}
     </div>`; };
-  // Selain Muse langsung web asli; hanya Muse yang bisa ganti mode ringan.
-  const canToggleDirect =
-    acc.providerId === "muse" &&
-    (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
-  const modeLabel =
-    acc.providerId !== "muse"
-      ? acc.authState === "authenticated"
-        ? "Web asli"
-        : "Login dulu"
-      : acc.lightweightChat
-        ? "⚡ Langsung ringan"
-        : "Mode web";
+  const chatMode = effectiveChatMode(acc);
+  const canToggleDirect = supportsChatModeChoice(acc);
+  const modeLabel = !canToggleDirect
+    ? "Web asli"
+    : acc.authState !== "authenticated"
+      ? "Login dulu"
+      : chatMode === "ringan"
+        ? "⚡ Ringan"
+        : "Asli";
   const quotaHtml = d
     ? row(d.planLabel || "Weekly", clampPct(d.planUsedPercent) !== null ? `${clampPct(d.planUsedPercent) ?? 0}% terpakai` : d.planValue, d.planSubtext, d.planUsedPercent) +
       (d.extraLabel || d.extraValue
@@ -7025,11 +7018,15 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
         <button class="acc-info-close" id="acc-info-close" type="button" aria-label="Tutup">✕</button>
       </div>
       ${quotaHtml}
+      ${canToggleDirect ? `
+      <div class="acc-info-mode" role="group" aria-label="Pilihan tampilan akun">
+        <button class="acc-info-mode-opt ${chatMode === "asli" ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-chat-mode-uuid="${escapeHtml(acc.uuid)}" data-chat-mode="asli" type="button">Asli</button>
+        <button class="acc-info-mode-opt ${chatMode === "ringan" ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-chat-mode-uuid="${escapeHtml(acc.uuid)}" data-chat-mode="ringan" type="button">⚡ Ringan</button>
+      </div>` : ""}
       <div class="acc-info-actions">
         <button class="wx-pill-btn" id="acc-info-refresh" type="button">Segarkan</button>
         <button class="wx-pill-btn" id="acc-info-photo" type="button">Foto galeri</button>
         ${acc.customAvatarUrl ? `<button class="wx-pill-btn" id="acc-info-photo-del" type="button">Hapus foto</button>` : ""}
-        ${canToggleDirect ? `<button class="wx-pill-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${acc.lightweightChat ? "1" : "0"}" type="button">${acc.lightweightChat ? "Mode web" : "⚡ Langsung"}</button>` : ""}
         <button class="wx-pill-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">Edit</button>
         <button class="wx-pill-btn primary" id="acc-info-open" type="button">Buka akun</button>
       </div>
@@ -7057,16 +7054,32 @@ function renderDownloadToast(): string {
   `;
 }
 
+// Semua akun bawaan punya pilihan Asli (web asli) / Ringan (chat
+// ringan), tersimpan per akun. Belum memilih = bawaan lama.
+const CHAT_MODE_PROVIDERS = ["muse", "hark", "cue", "xiaodou", "dot"];
+function supportsChatModeChoice(acc: AccountRecord | undefined): boolean {
+  return Boolean(acc && CHAT_MODE_PROVIDERS.includes(acc.providerId));
+}
+function effectiveChatMode(acc: AccountRecord | undefined): "asli" | "ringan" {
+  if (!acc) return "asli";
+  if (acc.chatMode === "ringan" && supportsChatModeChoice(acc)) return "ringan";
+  if (acc.chatMode === "asli") return "asli";
+  return acc.providerId === "muse" && acc.lightweightChat ? "ringan" : "asli";
+}
+
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  // Selain Muse langsung web asli (Hark/Cue/Xiaodou/Dot/kustom).
-  // Layar native hanya untuk login Xiaodou/Dot yang belum masuk
-  // (QR/OAuth/tempel token) dan mode ringan Muse bila dinyalakan.
   if (acc.providerId === "xiaodou" || acc.providerId === "dot") {
-    return acc.authState !== "authenticated";
+    return acc.authState !== "authenticated" || effectiveChatMode(acc) === "ringan";
   }
-  if (acc.providerId !== "muse") return false;
-  return acc.authState === "authenticated" && Boolean(acc.lightweightChat);
+  if (acc.providerId === "cue" && acc.authState !== "authenticated") {
+    return effectiveChatMode(acc) === "ringan";
+  }
+  return (
+    supportsChatModeChoice(acc) &&
+    acc.authState === "authenticated" &&
+    effectiveChatMode(acc) === "ringan"
+  );
 }
 
 type DirectShellConfig = {
@@ -7299,7 +7312,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                               `<button class="btn mini-test-btn direct-approve-action-btn ${opt.destructive ? "danger-outline" : "primary"}" data-approve-msg-id="${escapeHtml(msg.id)}" data-approve-decision="${escapeHtml(opt.decision)}" type="button" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(opt.label)}</button>`
                           )
                           .join("")}
-                        ${cfg.canSwitchWebView ? `<button class="btn mini-test-btn direct-switch-webview-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("切回网页端处理")}</button>` : ""}
+                        ${cfg.canSwitchWebView ? `<button class="btn mini-test-btn direct-switch-webview-btn" type="button" ${cueStageBusy ? "disabled" : ""}>Mode Asli</button>` : ""}
                       </div>
                     </div>`
                   : "";
@@ -7309,7 +7322,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                       ${msg.error ? `<span>${escapeHtml(msg.error)}</span>` : ""}
                       <div class="direct-error-inline-actions">
                         <button class="btn mini-test-btn" data-direct-retry-msg-id="${escapeHtml(msg.id)}" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重试")}</button>
-                        ${cfg.canSwitchWebView ? `<button class="btn mini-test-btn direct-switch-webview-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("切回网页端处理")}</button>` : ""}
+                        ${cfg.canSwitchWebView ? `<button class="btn mini-test-btn direct-switch-webview-btn" type="button" ${cueStageBusy ? "disabled" : ""}>Mode Asli</button>` : ""}
                       </div>
                     </div>`
                   : "";
@@ -7635,12 +7648,10 @@ function renderNativeDirectStageCard(
     `;
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
-    const modeSegHtml = isPureNative
-      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", isCue ? "Cue" : "小豆")}">${tHtml("⚡ 原生协议")}</span>`
-      : `
-        <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
-          <span class="wx-mode-opt active">${tHtml("⚡ 协议")}</span>
-          <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("切换为网页隔离模式")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("网页")}</button>
+    const modeSegHtml = `
+        <div class="wx-mode-seg" role="group" aria-label="Pilihan Asli/Ringan">
+          <span class="wx-mode-opt active">⚡ Ringan</span>
+          <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="Mode Asli" ${cueStageBusy ? "disabled" : ""}>Asli</button>
         </div>
       `;
     const quotaPillHtml =
@@ -7763,7 +7774,7 @@ function renderNativeDirectStageCard(
             ? t("已通过 OpenAI 官方 OAuth 授权直连 ChatGPT Dot，支持实时流式单聊与多 AI 群聊协同；无需打开网页。")
             : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
       isModal,
-      canSwitchWebView: !isPureNative,
+      canSwitchWebView: true,
       logoutBtnHtml: isDesktopBar
         ? ""
         : isCue
@@ -7982,7 +7993,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
       (a) => a.providerId === "cue" && a.uuid === state.activeAccount?.uuid
     );
     if (activeCue) {
-      // Cue yang sudah login langsung web asli; native hanya layar tunggu login.
+      // Cue mode Ringan: layar tunggu login native. Mode Asli: web asli.
       if (activeCue.authState !== "authenticated" && state.cueBrowserWaitingUuid === activeCue.uuid) {
         return `
           <main class="right-placeholder">
@@ -8048,33 +8059,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     }
   }
 
-  if (provider.id === "xiaodou" && state.activeAccount?.providerId === "xiaodou") {
-    const activeXd = state.accounts.find(
-      (a) => a.providerId === "xiaodou" && a.uuid === state.activeAccount?.uuid
-    );
-    if (activeXd && activeXd.authState !== "authenticated") {
-      return `
-        <main class="right-placeholder">
-          ${renderNativeDirectStageCard(state, provider, activeXd, false)}
-        </main>
-      `;
-    }
-  }
-
-  if (provider.id === "dot" && state.activeAccount?.providerId === "dot") {
-    const activeDot = state.accounts.find(
-      (a) => a.providerId === "dot" && a.uuid === state.activeAccount?.uuid
-    );
-    if (activeDot && activeDot.authState !== "authenticated") {
-      return `
-        <main class="right-placeholder">
-          ${renderNativeDirectStageCard(state, provider, activeDot, false)}
-        </main>
-      `;
-    }
-  }
-
-  if (provider.id === "muse" && state.activeAccount?.providerId === provider.id) {
+  if (state.activeAccount?.providerId === provider.id) {
     const activeAcc = state.accounts.find(
       (a) => a.providerId === provider.id && a.uuid === state.activeAccount?.uuid
     );
@@ -13210,9 +13195,25 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "", routeModeDraft: acc.routeMode === "vpn" ? "vpn" : "proxy",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
-          lightweightChat: Boolean(acc.lightweightChat),
+          lightweightChat: effectiveChatMode(acc) === "ringan",
         });
       }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-chat-mode-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.chatModeUuid;
+      if (!uuid || btn.classList.contains("active")) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      cueStageError = "";
+      // Popup tetap terbuka; pilihan tersimpan, Buka akun mengikuti mode.
+      await callCommand("set_account_lightweight_chat", {
+        providerId: targetPid,
+        uuid,
+        enabled: btn.dataset.chatMode === "ringan",
+      });
     });
   });
 
@@ -14370,10 +14371,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (
           saved &&
           currentModal.kind === "rename" &&
-          (currentModal.account.providerId === "hark" ||
-            currentModal.account.providerId === "muse" ||
-            currentModal.account.providerId === "dot") &&
-          Boolean(currentModal.lightweightChat) !== Boolean(currentModal.account.lightweightChat)
+          supportsChatModeChoice(currentModal.account) &&
+          Boolean(currentModal.lightweightChat) !==
+            (effectiveChatMode(currentModal.account) === "ringan")
         ) {
           saved = await callCommand("set_account_lightweight_chat", {
             providerId: currentModal.account.providerId,
@@ -14946,7 +14946,8 @@ async function bootstrap(): Promise<void> {
     }
     saveScrollPosition();
     snapshot = nextSnapshot;
-    // Login Xiaodou/Dot beres di layar native -> langsung web asli.
+    // Login di layar native beres + mode Asli -> pindah web asli.
+    // Mode Ringan tetap di chat ringan.
     if (modal.kind === "cue-auth" && isMobilePlatform(snapshot.platform)) {
       const cueModal = modal;
       const pid = cueModal.providerId ?? "cue";
@@ -14958,6 +14959,7 @@ async function bootstrap(): Promise<void> {
         pid !== "api" &&
         pid !== "cli" &&
         acc.authState === "authenticated" &&
+        effectiveChatMode(acc) === "asli" &&
         webAsliTransitionKey !== key
       ) {
         webAsliTransitionKey = key;
@@ -15029,6 +15031,14 @@ async function bootstrap(): Promise<void> {
 
   await listen<NotificationClickTarget>("notification-open-target", (event) => {
     void navigateNotificationTarget(event.payload);
+  });
+
+  // Balloon web asli -> Mode Ringan: buka chat ringan akun itu.
+  await listen<{ providerId: string; uuid: string }>("open-direct-chat", (event) => {
+    const { providerId, uuid } = event.payload;
+    if (!providerId || !uuid) return;
+    viewMode = "provider";
+    void setModal({ kind: "cue-auth", providerId: providerId as ProviderId, uuid });
   });
 
   await listen<AiReplyNotificationPayload>("ai-reply-notify", (event) => {

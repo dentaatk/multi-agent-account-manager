@@ -183,6 +183,7 @@ export interface AccountRecord {
   cookieExpiresAtMs: number | null;
   cookieSessionOnly: boolean;
   lightweightChat?: boolean;
+  chatMode?: "asli" | "ringan" | null;
   cueAgents?: CueAgentProfile[];
   activeCueAgentUid?: string | null;
 }

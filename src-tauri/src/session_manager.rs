@@ -6559,11 +6559,13 @@ impl SessionManager {
         auth_state: initial_auth,
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        // Selain Muse langsung web asli. Flag ini untuk Cue/Xiaodou/Dot
-        // hanya penanda protokol grup/Tim + refresh kuota, bukan layar akun.
+        // Bawaan web asli. Flag ini untuk Cue/Xiaodou/Dot hanya penanda
+        // protokol grup/Tim + refresh kuota, bukan pilihan layar akun;
+        // pilihan Asli/Ringan pengguna disimpan di chat_mode.
         lightweight_chat: provider_id.is_cue()
           || provider_id.is_xiaodou()
           || provider_id.is_dot(),
+        chat_mode: None,
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
       };
@@ -11296,17 +11298,33 @@ impl SessionManager {
     self.clear_account_data(app, "dot", raw_uuid).await
   }
 
-  fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
-    // Selain Muse langsung web asli (Hark/Cue/Xiaodou/Dot/kustom).
-    // Layar native hanya untuk login Xiaodou/Dot yang belum masuk
-    // (QR/OAuth/tempel token) dan mode ringan Muse bila dinyalakan.
-    // Protokol langsung tetap dipakai grup/Tim, bukan layar akun tunggal.
-    if acc.provider_id.is_xiaodou() || acc.provider_id.is_dot() {
-      return acc.auth_state != AuthState::Authenticated;
+  // Semua akun bawaan (Muse/Hark/Cue/Xiaodou/Dot) punya pilihan
+  // Asli (web asli) atau Ringan (chat ringan protokol), tersimpan
+  // per akun di chat_mode. Belum memilih = bawaan lama: Muse ikut
+  // lightweight_chat, selain Muse web asli. Situs kustom hanya web
+  // asli (tidak ada protokol chat-nya), API/CLI hanya ringan.
+  fn effective_chat_mode_ringan(acc: &AccountRecord) -> bool {
+    match acc.chat_mode.as_deref() {
+      Some("ringan") => acc.provider_id.is_builtin(),
+      Some("asli") => false,
+      _ => acc.provider_id.is_muse() && acc.lightweight_chat,
     }
-    acc.provider_id.is_muse()
+  }
+
+  fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
+    // Layar native untuk login Xiaodou/Dot yang belum masuk
+    // (QR/OAuth/tempel token), login Cue mode Ringan (tempel token),
+    // dan chat ringan akun yang sudah login + memilih Ringan.
+    if acc.provider_id.is_xiaodou() || acc.provider_id.is_dot() {
+      return acc.auth_state != AuthState::Authenticated
+        || Self::effective_chat_mode_ringan(acc);
+    }
+    if acc.provider_id.is_cue() && acc.auth_state != AuthState::Authenticated {
+      return Self::effective_chat_mode_ringan(acc);
+    }
+    acc.provider_id.is_builtin()
       && acc.auth_state == AuthState::Authenticated
-      && acc.lightweight_chat
+      && Self::effective_chat_mode_ringan(acc)
   }
 
   // Alamat web asli akun: Cue yang sudah login masuk cue.im langsung,
@@ -11703,8 +11721,8 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
-    if !provider_id.is_muse() {
-      return Err("Selain Muse langsung web asli; mode ringan hanya untuk Muse".to_string());
+    if !provider_id.is_builtin() {
+      return Err("Akun ini hanya bisa web asli; mode Ringan untuk Muse/Hark/Cue/Xiaodou/Dot".to_string());
     }
     let key = AccountKey {
       provider_id: provider_id.clone(),
@@ -11718,10 +11736,17 @@ impl SessionManager {
         .iter()
         .position(|a| a.provider_id == provider_id && a.uuid == uuid)
         .ok_or_else(|| "Catatan akun yang sesuai tidak ditemukan".to_string())?;
-      let changed = locked.store.accounts[idx].lightweight_chat != enabled;
+      let mode = if enabled { "ringan" } else { "asli" };
+      let changed = locked.store.accounts[idx].chat_mode.as_deref() != Some(mode);
       let mut store_dirty = false;
       if changed {
-        locked.store.accounts[idx].lightweight_chat = enabled;
+        locked.store.accounts[idx].chat_mode = Some(mode.to_string());
+        // lightweight_chat tetap penanda protokol/kuota: Cue/Xiaodou/Dot
+        // selalu protokol, Muse/Hark mengikuti pilihan Ringan.
+        locked.store.accounts[idx].lightweight_chat = enabled
+          || provider_id.is_cue()
+          || provider_id.is_xiaodou()
+          || provider_id.is_dot();
         store_dirty = true;
       }
       let is_active = locked
@@ -11770,7 +11795,7 @@ impl SessionManager {
         }
         locked.pending_open_urls.remove(&key);
         if changed {
-          locked.notice = Some(format!("Chat pribadi ringan asli untuk “{}” diaktifkan; tampilan web dilepas", alias));
+          locked.notice = Some(format!("“{}” mode Ringan; chat ringan dipakai", alias));
         }
       } else {
         if let Some(thread_url) = locked
@@ -11787,7 +11812,7 @@ impl SessionManager {
           locked.pending_open_urls.insert(key.clone(), thread_url);
         }
         if changed {
-          locked.notice = Some(format!("“{}” dialihkan kembali ke mode sisi web", alias));
+          locked.notice = Some(format!("“{}” mode Asli; web asli dipakai", alias));
         }
       }
       if store_dirty {
@@ -11797,7 +11822,9 @@ impl SessionManager {
       (is_active, is_authed, snap)
     };
     self.emit_snapshot(app, &snap);
-    if !enabled && is_active {
+    if is_active {
+      // Akun sedang terbuka: langsung pindah tampilan (web asli ditutup
+      // saat ke Ringan, chat ringan diganti web saat ke Asli).
       return self.switch_account_internal(app, key, true).await;
     }
     if enabled && !is_authed {
@@ -14666,6 +14693,9 @@ impl SessionManager {
           }
           if incoming.lightweight_chat {
             existing.lightweight_chat = true;
+          }
+          if incoming.chat_mode.is_some() {
+            existing.chat_mode = incoming.chat_mode.clone();
           }
           updated_accounts += 1;
         } else {
@@ -19119,6 +19149,20 @@ impl SessionManager {
           let _ = self.switch_account_internal(app, AccountKey { provider_id: pid, uuid: norm_uuid }, false).await;
         }
       }
+      MobileSessionEvent::ChatModeRequested { provider_id, uuid, ringan } => {
+        // Dari balloon web asli: simpan pilihan, tutup web, buka chat ringan.
+        if self
+          .set_account_lightweight_chat(app, &provider_id, &uuid, ringan)
+          .await
+          .is_ok()
+          && ringan
+        {
+          let _ = app.emit(
+            "open-direct-chat",
+            serde_json::json!({ "providerId": provider_id, "uuid": uuid }),
+          );
+        }
+      }
       MobileSessionEvent::SessionLoggedOut {
         provider_id,
         uuid,
@@ -20293,7 +20337,16 @@ impl SessionManager {
           }
         }
       }
-      if became_authenticated && key.provider_id.is_cue() && view_instance_id > 0 {
+      let mode_ringan = {
+        let locked = self.inner.lock().await;
+        locked
+          .store
+          .accounts
+          .iter()
+          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+          .is_some_and(Self::effective_chat_mode_ringan)
+      };
+      if became_authenticated && key.provider_id.is_cue() && view_instance_id > 0 && mode_ringan {
         #[cfg(desktop)]
         {
           let mut locked = self.inner.lock().await;
@@ -20316,7 +20369,11 @@ impl SessionManager {
             .store
             .accounts
             .iter()
-            .any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid && a.lightweight_chat)
+            .any(|a| {
+              a.provider_id == key.provider_id
+                && a.uuid == key.uuid
+                && Self::effective_chat_mode_ringan(a)
+            })
         };
         if should_close {
           #[cfg(desktop)]
@@ -25712,6 +25769,7 @@ mod tests {
       cookie_expires_at_ms: None,
       cookie_session_only: false,
       lightweight_chat: false,
+      chat_mode: None,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
     }

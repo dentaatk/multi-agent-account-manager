@@ -1323,6 +1323,7 @@ mod tests {
         cookie_expires_at_ms: None,
         cookie_session_only: false,
         lightweight_chat: false,
+        chat_mode: None,
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
       }],

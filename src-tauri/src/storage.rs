@@ -342,6 +342,11 @@ pub struct AccountRecord {
   pub cookie_session_only: bool,
   #[serde(default)]
   pub lightweight_chat: bool,
+  // Pilihan pengguna per akun: "asli" (web asli) atau "ringan" (chat
+  // ringan). None = belum pernah memilih, ikut bawaan lama (Muse ikut
+  // lightweight_chat, selain Muse web asli).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub chat_mode: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub cue_agents: Vec<CueAgentProfile>,
   #[serde(default, skip_serializing_if = "Option::is_none")]

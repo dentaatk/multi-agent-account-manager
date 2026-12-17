@@ -249,6 +249,11 @@ object AccountSessionCoordinator {
         ch.send(obj)
     }
 
+    fun emitChatModeRequested(providerId: String, uuid: String, ringan: Boolean) {
+        val ch = synchronized(lock) { eventChannel } ?: return
+        ch.send(JSObject().apply { put("kind", "chatModeRequested"); put("providerId", providerId); put("uuid", uuid); put("ringan", ringan) })
+    }
+
     fun emitSwitchAccountRequested(providerId: String, uuid: String) {
         val ch = synchronized(lock) { eventChannel } ?: return
         ch.send(JSObject().apply { put("kind", "switchAccountRequested"); put("providerId", providerId); put("uuid", uuid) })

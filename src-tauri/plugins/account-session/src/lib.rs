@@ -123,6 +123,12 @@ pub enum MobileSessionEvent {
     uuid: String,
   },
   #[serde(rename_all = "camelCase")]
+  ChatModeRequested {
+    provider_id: String,
+    uuid: String,
+    ringan: bool,
+  },
+  #[serde(rename_all = "camelCase")]
   SessionLoggedOut {
     provider_id: String,
     uuid: String,
