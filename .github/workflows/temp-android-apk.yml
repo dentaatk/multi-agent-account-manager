@@ -38,7 +38,7 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - run: npm run tauri -- android init --ci --skip-targets-install
-      - name: Build release APK (unsigned)
+      - name: Build release APK
         run: |
           ok=0
           for attempt in 1 2 3; do
@@ -50,30 +50,24 @@ jobs:
             sleep 20
           done
           if [ "$ok" -ne 1 ]; then
-            echo "Failed to build Android release APK after 3 attempts" >&2
             exit 1
           fi
       - name: Sign release APK
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::ANDROID_KEYSTORE_B64 secret is not set"
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -n1)
-          test -n "$unsigned"
-          aligned="$RUNNER_TEMP/app-aligned.apk"
-          signed="$RUNNER_TEMP/app-release.apk"
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -f -p 4 "$unsigned" "$aligned"
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$RUNNER_TEMP/release.keystore" --ks-pass "pass:$KEYSTORE_PASSWORD" --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASSWORD" --out "$signed" "$aligned"
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$signed"
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           mkdir -p dist
-          cp "$signed" dist/account-manager-android-arm64-release.apk
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "dist/account-manager-android-arm64-release.apk" src-tauri/gen/android/app/build/outputs/apk/universal/release/*-unsigned.apk
+      - name: Verify APK signature
+        run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify dist/account-manager-android-arm64-release.apk'
       - uses: actions/upload-artifact@v7
         with:
           name: android-arm64-release
