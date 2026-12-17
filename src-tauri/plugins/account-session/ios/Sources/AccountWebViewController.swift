@@ -424,12 +424,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   private static let safariUserAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
-  // cue.im/chatgpt.com dgn UA mobile cuma landing unduh aplikasi/404;
-  // web aslinya hanya disajikan ke UA desktop.
+  // chatgpt.com dgn UA mobile 404, jadi Dot UA desktop. Cue UA Safari
+  // asli: UA Mac palsu di iPhone membuat captcha Turnstile di
+  // cue.im/login gagal verifikasi; pintu masuk Cue memang /login.
   private static let desktopUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
   private static func userAgent(providerId: String) -> String {
-    (providerId == "cue" || providerId == "dot") ? desktopUserAgent : safariUserAgent
+    providerId == "dot" ? desktopUserAgent : safariUserAgent
   }
 
   init(initialSpec: MobileAccountSessionSpec) {
@@ -1014,6 +1015,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   try {
     if (location.protocol !== 'https:') return;
     if (window !== window.top) return;
+    const __maamAuthHost = (location.hostname || '').toLowerCase();
+    if ((__maamAuthHost === 'cue.im' || __maamAuthHost.endsWith('.cue.im') ||
+         __maamAuthHost === 'manus.im' || __maamAuthHost.endsWith('.manus.im')) &&
+        /^\/(login|signin|signup|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
     if (window.__maamNetHooked) return;
     window.__maamNetHooked = true;
     const initHost = (location.hostname || '').toLowerCase();

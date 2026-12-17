@@ -220,6 +220,13 @@ class AccountWebActivity : AppCompatActivity() {
               try {
                 if (location.protocol !== 'https:') return;
                 if (window !== window.top) return;
+                // Halaman login Cue ada captcha Turnstile Cloudflare:
+                // jangan bungkus fetch/WebSocket/klik di sana, biarkan
+                // halaman login berjalan persis seperti browser biasa.
+                const __maamAuthHost = (location.hostname || '').toLowerCase();
+                if ((__maamAuthHost === 'cue.im' || __maamAuthHost.endsWith('.cue.im') ||
+                     __maamAuthHost === 'manus.im' || __maamAuthHost.endsWith('.manus.im')) &&
+                    /^\/(login|signin|signup|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
                 if (window.__maamNetHooked) return;
                 window.__maamNetHooked = true;
                 const initHost = (location.hostname || '').toLowerCase();
@@ -611,6 +618,9 @@ class AccountWebActivity : AppCompatActivity() {
             "csv", "tsv", "json", "txt", "md", "xml", "yaml", "yml",
             "doc", "docx", "xls", "xlsx", "ppt", "pptx", "apk",
         )
+
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 
         private fun sanitizeAndroidUserAgent(raw: String): String {
             return raw
@@ -1870,7 +1880,7 @@ class AccountWebActivity : AppCompatActivity() {
             created.isFocusableInTouchMode = false
             created.setOnTouchListener { _, _ -> !mainInputEnabled }
 
-            configureAccountWebView(
+            val userAgentChanged = configureAccountWebView(
                 wv = created,
                 spec = spec,
                 supportMultipleWindows = true,
@@ -1945,6 +1955,7 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
+                    if (spec.providerId == "cue" && ensureCueUserAgent(view)) return
                     val runnable = identityProbeRunnable
                     if (runnable != null && mainInputEnabled &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -2068,7 +2079,10 @@ class AccountWebActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            val restoredUrl = cached?.url
+            // UA berubah (mis. Cue lama UA desktop Mac -> Android asli):
+            // halaman parkir lama jangan dipulihkan, muat ulang dari pintu
+            // masuk supaya captcha dinilai dengan UA yang benar.
+            val restoredUrl = if (userAgentChanged) null else cached?.url
             applyAndroidProxyIfNeeded(spec.proxyUrl, onError = { msg ->
                 AccountSessionCoordinator.emitSessionFailed(spec.switchSeq, spec.viewInstanceId, msg)
                 closingFromManager = true
@@ -2340,6 +2354,40 @@ class AccountWebActivity : AppCompatActivity() {
         return "window.__maamIsCustom = true; window.__maamCustomHost = ${JSONObject.quote(customHost)};\n$IDENTITY_PROBE_SCRIPT"
     }
 
+    private fun isCueAuthPage(url: String?): Boolean {
+        val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (host != "cue.im" && !host.endsWith(".cue.im") &&
+            host != "manus.im" && !host.endsWith(".manus.im")
+        ) return false
+        val path = uri.path.orEmpty()
+        return Regex("^/(login|signin|signup|auth|sso|verify-phone)(/|$)").containsMatchIn(path)
+    }
+
+    private fun cueMobileUserAgent(wv: WebView): String =
+        sanitizeAndroidUserAgent(
+            runCatching { WebSettings.getDefaultUserAgent(wv.context) }
+                .getOrDefault(wv.settings.userAgentString),
+        )
+
+    // Jaga UA Cue sesuai jenis halaman: login = Android asli supaya
+    // captcha Turnstile lolos normal, aplikasi = desktop supaya web
+    // aslinya terbuka (bukan landing unduh). SPA tidak memicu
+    // onPageFinished, jadi ini juga dipanggil dari loop probe.
+    // Mengembalikan true kalau UA diganti + halaman dimuat ulang.
+    private fun ensureCueUserAgent(view: WebView): Boolean {
+        val url = view.url ?: return false
+        val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (host != "cue.im" && !host.endsWith(".cue.im") &&
+            host != "manus.im" && !host.endsWith(".manus.im")
+        ) return false
+        val desired = if (isCueAuthPage(url)) cueMobileUserAgent(view) else DESKTOP_USER_AGENT
+        if (view.settings.userAgentString == desired) return false
+        view.settings.userAgentString = desired
+        view.loadUrl(url)
+        return true
+    }
+
     private fun startIdentityProbeLoop(spec: AndroidAccountSessionSpec) {
         stopIdentityProbeLoop()
         val probeScript = buildProbeScript(spec)
@@ -2352,7 +2400,8 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 val popup = popupWebView
-                popup?.evaluateJavascript(probeScript) { raw ->
+                popup?.takeUnless { spec.providerId == "cue" && isCueAuthPage(it.url) }
+                    ?.evaluateJavascript(probeScript) { raw ->
                     if (identityProbeRunnable !== this || popup !== popupWebView ||
                         !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) return@evaluateJavascript
                     parseProbeOutput(raw)?.let { parsed ->
@@ -2361,7 +2410,14 @@ class AccountWebActivity : AppCompatActivity() {
                         }
                     }
                 }
-                mainWebView?.evaluateJavascript(probeScript) { raw ->
+                if (spec.providerId == "cue") {
+                    mainWebView?.let { ensureCueUserAgent(it) }
+                }
+                // Di halaman login Cue jangan suntik JS berkala: captcha
+                // Turnstile sedang menilai halaman, biarkan bersih.
+                // Probe jalan lagi sendiri setelah pindah dari /login.
+                mainWebView?.takeUnless { spec.providerId == "cue" && isCueAuthPage(it.url) }
+                    ?.evaluateJavascript(probeScript) { raw ->
                     if (identityProbeRunnable !== this ||
                         !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) return@evaluateJavascript
                     val parsed = parseProbeOutput(raw)
@@ -2524,11 +2580,34 @@ class AccountWebActivity : AppCompatActivity() {
         supportMultipleWindows: Boolean,
         applyInitialSettings: Boolean,
         isPopup: Boolean,
-    ) {
+    ): Boolean {
         runCatching {
             val cm = WebViewCompat.getProfile(wv).cookieManager
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
+        }
+        // UA dipaksakan tiap bind (termasuk halaman parkir lama):
+        // - Dot: desktop, chatgpt.com tidak mendukung browser HP.
+        // - Cue: UA Android ASLI. UA desktop Mac palsu di HP Android
+        //   membuat sinyal captcha Turnstile Cloudflare tidak konsisten
+        //   (platform/sentuh/layar) -> "Verifikasi gagal" di cue.im/login.
+        //   Pintu masuk Cue memang /login, halaman itu disajikan normal
+        //   ke UA mobile (landing unduh hanya di root cue.im/).
+        val desiredUserAgent = when (spec.providerId) {
+            "dot" -> DESKTOP_USER_AGENT
+            // Cue hibrida: halaman login UA Android asli (captcha),
+            // halaman aplikasi UA desktop (web aslinya). Perpindahan
+            // di tengah jalan dijaga ensureCueUserAgent().
+            "cue" -> if (isCueAuthPage(spec.entryUrl)) {
+                cueMobileUserAgent(wv)
+            } else {
+                DESKTOP_USER_AGENT
+            }
+            else -> sanitizeAndroidUserAgent(wv.settings.userAgentString)
+        }
+        val userAgentChanged = wv.settings.userAgentString != desiredUserAgent
+        if (userAgentChanged) {
+            wv.settings.userAgentString = desiredUserAgent
         }
         if (applyInitialSettings) {
             wv.settings.apply {
@@ -2546,19 +2625,6 @@ class AccountWebActivity : AppCompatActivity() {
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                if (spec.providerId == "dot" || spec.providerId == "cue") {
-                    // chatgpt.com/dots tidak mendukung browser HP (404 dgn UA mobile).
-                    // cue.im dgn UA mobile cuma landing "Unduh untuk Android",
-                    // halaman login/web app-nya hanya disajikan ke UA desktop.
-                    // Samarkan desktop supaya web aslinya terbuka normal.
-                    userAgentString =
-                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
-                } else {
-                    val cleanUa = sanitizeAndroidUserAgent(userAgentString)
-                    if (cleanUa != userAgentString) {
-                        userAgentString = cleanUa
-                    }
-                }
             }
             if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 runCatching {
@@ -2628,6 +2694,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
         }
+        return userAgentChanged
     }
 
     private fun handleWebPermissionRequest(request: PermissionRequest) {
