@@ -226,7 +226,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const __maamAuthHost = (location.hostname || '').toLowerCase();
                 if ((__maamAuthHost === 'cue.im' || __maamAuthHost.endsWith('.cue.im') ||
                      __maamAuthHost === 'manus.im' || __maamAuthHost.endsWith('.manus.im')) &&
-                    /^\/(login|signin|signup|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
+                    /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
                 if (window.__maamNetHooked) return;
                 window.__maamNetHooked = true;
                 const initHost = (location.hostname || '').toLowerCase();
@@ -834,18 +834,43 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 if (host === 'cue.im' || host.endsWith('.cue.im')) {
                   const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-                  // '/' landing marketing, '/login-success' callback token
-                  // Ringan: bukan web app, teruskan ke pintu login web.
-                  // Jangan laporkan logout, cookie sesi bisa masih sah.
-                  if (path === '/' || path === '' || path === '/login-success') {
-                    location.replace('/login');
+                  const isCueLanding = path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path);
+                  if (isCueLanding) {
+                    // Landing marketing (/, /id, /en): bukan web app.
+                    // Cookie sesi ada -> cari agen lalu masuk /chat/<uid>;
+                    // tidak ada/gagal -> pintu login. Guard anti-muter.
+                    const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
+                    const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
+                    let lastTry = 0;
+                    try { lastTry = Number(sessionStorage.getItem('__maam_cue_landing_try__') || 0); } catch (_) {}
+                    if (!tok || Date.now() - lastTry < 10000) {
+                      if (!tok) location.replace('/login');
+                      return makeLoading();
+                    }
+                    try { sessionStorage.setItem('__maam_cue_landing_try__', String(Date.now())); } catch (_) {}
+                    if (!window.__maamCueLandingInflight) {
+                      window.__maamCueLandingInflight = true;
+                      const fetchFn = window.__maamOrigFetch || window.fetch;
+                      fetchFn.call(window, 'https://api.manus.im/agents.v1.AgentsService/ListAgentsV2', {
+                        method: 'POST', credentials: 'include', cache: 'no-store',
+                        headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-product-name': 'manus-agents', 'x-client-type': 'web', authorization: 'Bearer ' + tok },
+                        body: JSON.stringify({ agentsOffset: 0, agentsLimit: 100, channelsOffset: 0, channelsLimit: 1 })
+                      }).then(r => (r && r.ok ? r.json() : null)).then(j => {
+                        const agents = (j && Array.isArray(j.agents)) ? j.agents : [];
+                        const pick = agents.find(a => a && a.isManus && a.sessionUid) || agents.find(a => a && a.sessionUid);
+                        const uid = pick ? String(pick.sessionUid).trim() : '';
+                        if (/^[A-Za-z0-9_-]+$/.test(uid)) location.replace('/chat/' + uid);
+                        else location.replace('/login');
+                      }).catch(() => { location.replace('/login'); })
+                        .finally(() => { window.__maamCueLandingInflight = false; });
+                    }
                     return makeLoading();
                   }
-                  if (hasCueTok && /^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
+                  if (hasCueTok && /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
                     return makeLoading();
                   }
                 }
-                if (/^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
+                if (/^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
                   return makeLoggedOut();
                 }
                 const bodyText = (document.body && document.body.innerText) || '';
@@ -1955,6 +1980,15 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
+                    // Nyangkut di landing padahal pintu masuknya web app
+                    // agen (/chat/<uid>): langsung ke sana, UA desktop.
+                    if (spec.providerId == "cue" && isCueLandingPage(url) &&
+                        Uri.parse(spec.entryUrl).path.orEmpty().startsWith("/chat/")
+                    ) {
+                        view.settings.userAgentString = DESKTOP_USER_AGENT
+                        view.loadUrl(spec.entryUrl)
+                        return
+                    }
                     if (spec.providerId == "cue" && ensureCueUserAgent(view)) return
                     val runnable = identityProbeRunnable
                     if (runnable != null && mainInputEnabled &&
@@ -2082,7 +2116,11 @@ class AccountWebActivity : AppCompatActivity() {
             // UA berubah (mis. Cue lama UA desktop Mac -> Android asli):
             // halaman parkir lama jangan dipulihkan, muat ulang dari pintu
             // masuk supaya captcha dinilai dengan UA yang benar.
-            val restoredUrl = if (userAgentChanged) null else cached?.url
+            // Halaman parkir landing Cue jangan dipulihkan: muat ulang
+            // dari pintu masuk (web app agen / login).
+            val restoredUrl = if (userAgentChanged ||
+                (spec.providerId == "cue" && isCueLandingPage(cached?.url))
+            ) null else cached?.url
             applyAndroidProxyIfNeeded(spec.proxyUrl, onError = { msg ->
                 AccountSessionCoordinator.emitSessionFailed(spec.switchSeq, spec.viewInstanceId, msg)
                 closingFromManager = true
@@ -2361,7 +2399,18 @@ class AccountWebActivity : AppCompatActivity() {
             host != "manus.im" && !host.endsWith(".manus.im")
         ) return false
         val path = uri.path.orEmpty()
-        return Regex("^/(login|signin|signup|auth|sso|verify-phone)(/|$)").containsMatchIn(path)
+        return Regex("^/(login|signin|signup|auth_landing|auth|sso|verify-phone)(/|$)").containsMatchIn(path)
+    }
+
+    // Landing marketing Cue: /, /id, /en (locale), /login-success.
+    // Bukan web app; jangan dipulihkan/ditinggal di sana.
+    private fun isCueLandingPage(url: String?): Boolean {
+        val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (host != "cue.im" && !host.endsWith(".cue.im")) return false
+        val path = (uri.path ?: "").lowercase()
+        return path == "/login-success" ||
+            Regex("^/(?:[a-z]{2}(?:-[a-z]{2})?)?/?$").matches(path)
     }
 
     private fun cueMobileUserAgent(wv: WebView): String =

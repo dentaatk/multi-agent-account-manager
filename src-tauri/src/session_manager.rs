@@ -1739,22 +1739,46 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
     }
     if (host === 'cue.im' || host.endsWith('.cue.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      // '/' landing marketing, '/login-success' halaman callback token
-      // Ringan: dua-duanya bukan web app, teruskan ke pintu login web.
-      // Jangan laporkan logout: cookie sesi bisa saja masih sah dan
-      // halaman login meneruskan sendiri ke web app.
-      if (path === '/' || path === '' || path === '/login-success') {
-        location.replace('/login');
+      const isCueLanding = path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path);
+                        if (isCueLanding) {
+                          // Landing marketing (/, /id, /en): bukan web app.
+                          // Cookie sesi ada -> cari agen lalu masuk /chat/<uid>;
+                          // tidak ada/gagal -> pintu login. Guard anti-muter.
+                          const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
+                          const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
+                          let lastTry = 0;
+                          try { lastTry = Number(sessionStorage.getItem('__maam_cue_landing_try__') || 0); } catch (_) {}
+                          if (!tok || Date.now() - lastTry < 10000) {
+                            if (!tok) location.replace('/login');
+                            return makeLoading();
+                          }
+                          try { sessionStorage.setItem('__maam_cue_landing_try__', String(Date.now())); } catch (_) {}
+                          if (!window.__maamCueLandingInflight) {
+                            window.__maamCueLandingInflight = true;
+                            const fetchFn = window.__maamOrigFetch || window.fetch;
+                            fetchFn.call(window, 'https://api.manus.im/agents.v1.AgentsService/ListAgentsV2', {
+                              method: 'POST', credentials: 'include', cache: 'no-store',
+                              headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-product-name': 'manus-agents', 'x-client-type': 'web', authorization: 'Bearer ' + tok },
+                              body: JSON.stringify({ agentsOffset: 0, agentsLimit: 100, channelsOffset: 0, channelsLimit: 1 })
+                            }).then(r => (r && r.ok ? r.json() : null)).then(j => {
+                              const agents = (j && Array.isArray(j.agents)) ? j.agents : [];
+                              const pick = agents.find(a => a && a.isManus && a.sessionUid) || agents.find(a => a && a.sessionUid);
+                              const uid = pick ? String(pick.sessionUid).trim() : '';
+                              if (/^[A-Za-z0-9_-]+$/.test(uid)) location.replace('/chat/' + uid);
+                              else location.replace('/login');
+                            }).catch(() => { location.replace('/login'); })
+                              .finally(() => { window.__maamCueLandingInflight = false; });
+                          }
+                          return makeLoading();
+                        }
+      if (hasCueTok && /^\/(?:login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return makeLoading();
       }
-      if (hasCueTok && /^\/(?:login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
-        return makeLoading();
-      }
-      if (!hasCueTok && !/^\/(?:login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
+      if (!hasCueTok && !/^\/(?:login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return makeLoggedOut(false);
       }
     }
-    if (/^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
+    if (/^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
       return makeLoggedOut(false);
     }
     const bodyText = (document.body && document.body.innerText) || '';
@@ -11389,6 +11413,26 @@ impl SessionManager {
   // mode Ringan (login-success -> cue://), jangan dipakai mode Asli.
   fn web_entry_url(spec: &crate::providers::ProviderSpec, acc: &AccountRecord) -> String {
     if acc.provider_id.is_cue() {
+      // Sudah login + agen dikenal: langsung web app agennya.
+      // /login dengan cookie sesi justru dibuang Cue ke landing
+      // marketing (/id, "Unduh untuk Android"), bukan web app.
+      let agent = acc
+        .active_cue_agent_uid
+        .as_deref()
+        .and_then(|aid| acc.cue_agents.iter().find(|p| p.agent_uid == aid))
+        .or_else(|| acc.cue_agents.iter().find(|p| p.is_manus))
+        .or_else(|| acc.cue_agents.first());
+      if let Some(uid) = agent
+        .map(|p| p.session_uid.trim())
+        .filter(|uid| {
+          !uid.is_empty()
+            && uid
+              .chars()
+              .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+      {
+        return format!("https://cue.im/chat/{uid}");
+      }
       "https://cue.im/login".to_string()
     } else {
       spec.info.entry_url.clone()

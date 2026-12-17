@@ -1018,7 +1018,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const __maamAuthHost = (location.hostname || '').toLowerCase();
     if ((__maamAuthHost === 'cue.im' || __maamAuthHost.endsWith('.cue.im') ||
          __maamAuthHost === 'manus.im' || __maamAuthHost.endsWith('.manus.im')) &&
-        /^\/(login|signin|signup|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
+        /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
     if (window.__maamNetHooked) return;
     window.__maamNetHooked = true;
     const initHost = (location.hostname || '').toLowerCase();
@@ -1334,15 +1334,43 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     if (host === 'cue.im' || host.endsWith('.cue.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      if (path === '/' || path === '' || path === '/login-success') {
-        location.replace('/login');
-        return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
-      }
-      if (hasCueTok && /^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
+      const isCueLanding = path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path);
+                        if (isCueLanding) {
+                          // Landing marketing (/, /id, /en): bukan web app.
+                          // Cookie sesi ada -> cari agen lalu masuk /chat/<uid>;
+                          // tidak ada/gagal -> pintu login. Guard anti-muter.
+                          const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
+                          const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
+                          let lastTry = 0;
+                          try { lastTry = Number(sessionStorage.getItem('__maam_cue_landing_try__') || 0); } catch (_) {}
+                          if (!tok || Date.now() - lastTry < 10000) {
+                            if (!tok) location.replace('/login');
+                            return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+                          }
+                          try { sessionStorage.setItem('__maam_cue_landing_try__', String(Date.now())); } catch (_) {}
+                          if (!window.__maamCueLandingInflight) {
+                            window.__maamCueLandingInflight = true;
+                            const fetchFn = window.__maamOrigFetch || window.fetch;
+                            fetchFn.call(window, 'https://api.manus.im/agents.v1.AgentsService/ListAgentsV2', {
+                              method: 'POST', credentials: 'include', cache: 'no-store',
+                              headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-product-name': 'manus-agents', 'x-client-type': 'web', authorization: 'Bearer ' + tok },
+                              body: JSON.stringify({ agentsOffset: 0, agentsLimit: 100, channelsOffset: 0, channelsLimit: 1 })
+                            }).then(r => (r && r.ok ? r.json() : null)).then(j => {
+                              const agents = (j && Array.isArray(j.agents)) ? j.agents : [];
+                              const pick = agents.find(a => a && a.isManus && a.sessionUid) || agents.find(a => a && a.sessionUid);
+                              const uid = pick ? String(pick.sessionUid).trim() : '';
+                              if (/^[A-Za-z0-9_-]+$/.test(uid)) location.replace('/chat/' + uid);
+                              else location.replace('/login');
+                            }).catch(() => { location.replace('/login'); })
+                              .finally(() => { window.__maamCueLandingInflight = false; });
+                          }
+                          return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+                        }
+      if (hasCueTok && /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
     }
-    if (/^\/(login|signin|signup|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
+    if (/^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
       return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
     const isDomLoginSuspected = (!hasComposer && (hasLoginInput || hasFocusedInput)) || (!hasComposer && /登录或创建账户|登录\s*Muse|Log in to Muse|使用其他账户|Use another account|Log in or sign up|Sign in to|登录以继续|通过\s*Google\s*继续|Continue with Google|通过\s*Apple\s*继续|Continue with Apple|Continue with email|使用邮箱继续|输入验证码|验证码|verification code|enter the code|Enter code|check your email|检查你的邮箱|手机号或邮箱/i.test(bodyText));
