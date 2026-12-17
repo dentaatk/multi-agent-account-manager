@@ -9243,7 +9243,6 @@ function render(): void {
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderAccountInfoPopup(snapshot)}
-          ${renderAccountInfoPopup(snapshot)}
         ${renderModal(snapshot, provider)}
         </div>
       `;
@@ -9274,7 +9273,6 @@ function render(): void {
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderAccountInfoPopup(snapshot)}
-          ${renderAccountInfoPopup(snapshot)}
         ${renderModal(snapshot, provider)}
         </div>
       `;
@@ -9289,7 +9287,6 @@ function render(): void {
         ${renderDesktopNoticeToast(snapshot)}
         ${renderDownloadToast()}
         ${renderAccountInfoPopup(snapshot)}
-          ${renderAccountInfoPopup(snapshot)}
         ${renderModal(snapshot, provider)}
       </div>
     `;
