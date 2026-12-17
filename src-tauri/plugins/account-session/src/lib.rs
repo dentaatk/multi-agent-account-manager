@@ -21,6 +21,7 @@ pub struct MobileAccountCard {
   pub uuid: String,
   pub alias: String,
   pub provider_name: String,
+  pub avatar_url: Option<String>,
 }
 
 #[cfg(mobile)]
@@ -524,4 +525,10 @@ pub async fn vpn_stop(app: &AppHandle) -> Result<VpnResponse, String> {
 pub async fn vpn_status(app: &AppHandle) -> Result<VpnResponse, String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge.0.run_mobile_plugin_async("vpnStatus", serde_json::json!({})).await.map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+pub async fn free_memory(app: &AppHandle) -> Result<serde_json::Value, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async("freeMemory", serde_json::json!({})).await.map_err(|e| e.to_string())
 }

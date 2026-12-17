@@ -6507,6 +6507,7 @@ impl SessionManager {
         route_mode: route_mode.clone(),
         timezone,
         avatar_url: None,
+        custom_avatar_url: None,
         quota_text: None,
         quota_percent: None,
         quota_detail: None,
@@ -6704,6 +6705,58 @@ impl SessionManager {
   }
 
   #[allow(clippy::too_many_arguments)]
+
+  pub async fn set_account_avatar(
+    self: &Arc<Self>,
+    raw_provider: &str,
+    raw_uuid: &str,
+    avatar_url: Option<String>,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    let avatar = match avatar_url {
+      Some(v) => {
+        let v = v.trim().to_string();
+        if !v.starts_with("data:image/") || v.len() > 480_000 {
+          return Err("Foto tidak valid atau terlalu besar".to_string());
+        }
+        Some(v)
+      }
+      None => None,
+    };
+    let mut locked = self.inner.lock().await;
+    let acc = locked.store.accounts.iter_mut()
+      .find(|a| a.provider_id == provider_id && a.uuid == uuid)
+      .ok_or_else(|| "Akun tidak ditemukan".to_string())?;
+    acc.custom_avatar_url = avatar;
+    save_store_atomic(&locked.store_path, &locked.store)?;
+    Ok(Self::snapshot_from_locked(&locked))
+  }
+
+  pub async fn free_ram(self: &Arc<Self>, app: &AppHandle) -> (usize, String) {
+    #[cfg(desktop)]
+    {
+      let mut locked = self.inner.lock().await;
+      let active = locked.active_slot.as_ref().map(|s| s.account_key.clone());
+      let keys: Vec<AccountKey> = locked.warm_pool.keys()
+        .filter(|k| Some(*k) != active.as_ref()).cloned().collect();
+      let mut closed = 0usize;
+      for k in keys {
+        if let Some(entry) = locked.warm_pool.remove(&k) {
+          Self::close_warm_entry(app, entry);
+          closed += 1;
+        }
+      }
+      locked.prewarm_failed.clear();
+      return (closed, format!("RAM dibebaskan: {closed} akun latar belakang ditutup. Login tetap aman."));
+    }
+    #[cfg(not(desktop))]
+    {
+      let _ = app;
+      (0, "Cache dibersihkan. Login tetap aman.".to_string())
+    }
+  }
+
   pub async fn update_account_settings(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -10657,7 +10710,7 @@ impl SessionManager {
             provider_id: a.provider_id.as_str().to_string(),
             uuid: a.uuid.clone(),
             alias: a.alias.clone(),
-            provider_name: resolve_provider(&a.provider_id).map(|sp| sp.info.short_name).unwrap_or_default(),
+            provider_name: resolve_provider(&a.provider_id).map(|sp| sp.info.short_name).unwrap_or_default(), avatar_url: a.custom_avatar_url.clone().or_else(|| a.avatar_url.clone()),
           }).collect()
         },
       };
@@ -18511,7 +18564,7 @@ impl SessionManager {
             provider_id: a.provider_id.as_str().to_string(),
             uuid: a.uuid.clone(),
             alias: a.alias.clone(),
-            provider_name: resolve_provider(&a.provider_id).map(|sp| sp.info.short_name).unwrap_or_default(),
+            provider_name: resolve_provider(&a.provider_id).map(|sp| sp.info.short_name).unwrap_or_default(), avatar_url: a.custom_avatar_url.clone().or_else(|| a.avatar_url.clone()),
           }).collect()
         },
     };
@@ -25571,6 +25624,7 @@ mod tests {
         route_mode: None,
       timezone: None,
       avatar_url: None,
+        custom_avatar_url: None,
       quota_text: None,
       quota_percent: None,
       quota_detail: None,

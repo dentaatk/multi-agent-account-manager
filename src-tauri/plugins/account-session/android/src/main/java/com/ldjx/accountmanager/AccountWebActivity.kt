@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -30,6 +32,7 @@ import android.text.TextUtils
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.DownloadListener
@@ -47,6 +50,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -90,6 +94,9 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var vpnGlobe: GlobeView
     private lateinit var vpnLabel: TextView
     private lateinit var accountCardsRow: LinearLayout
+    private lateinit var balloon: LinearLayout
+    private lateinit var balloonAvatar: FrameLayout
+    private lateinit var balloonName: TextView
     private var vpnPollRunnable: Runnable? = null
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
@@ -1258,12 +1265,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (!active) AccountSessionCoordinator.emitSwitchAccountRequested(acc.providerId, acc.uuid)
                 }
             }
-            card.addView(TextView(this).apply {
-                text = acc.alias.trim().take(1).uppercase().ifEmpty { "?" }
-                setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#374151")) }
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-            })
+            card.addView(avatarView(acc.avatarUrl, acc.alias, 24))
             card.addView(TextView(this).apply {
                 text = acc.alias; setTextColor(Color.WHITE); textSize = 11f; maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER
@@ -1275,6 +1277,62 @@ class AccountWebActivity : AppCompatActivity() {
             })
             accountCardsRow.addView(card)
         }
+        updateBalloon(spec)
+    }
+
+    private fun avatarBitmap(url: String?): Bitmap? {
+        if (url.isNullOrBlank() || !url.startsWith("data:image/")) return null
+        return try {
+            val b64 = url.substringAfter(",", "")
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (t: Throwable) { null }
+    }
+
+    private fun avatarView(url: String?, alias: String, sizeDp: Int): View {
+        val bmp = avatarBitmap(url)
+        if (bmp != null) {
+            return ImageView(this).apply {
+                setImageBitmap(bmp); scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#374151")) }
+                clipToOutline = true
+            }
+        }
+        return TextView(this).apply {
+            text = alias.trim().take(1).uppercase().ifEmpty { "?" }
+            setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#374151")) }
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+    }
+
+    private fun updateBalloon(spec: AndroidAccountSessionSpec) {
+        if (!::balloon.isInitialized) return
+        balloonName.text = spec.alias
+        balloonAvatar.removeAllViews()
+        val active = spec.accounts.firstOrNull { it.uuid == spec.uuid && it.providerId == spec.providerId }
+        balloonAvatar.addView(avatarView(active?.avatarUrl, spec.alias, 30),
+            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+        balloon.contentDescription = "Akun " + spec.alias + ", ketuk untuk pindah akun, tahan untuk sembunyikan"
+    }
+
+    private fun showAccountSwitcher() {
+        val spec = currentSpec ?: return
+        if (spec.accounts.isEmpty()) return
+        val names = spec.accounts.map {
+            (if (it.uuid == spec.uuid && it.providerId == spec.providerId) "● " else "○ ") + it.alias + " · " + it.providerName
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Pindah akun")
+            .setItems(names) { _, which ->
+                val acc = spec.accounts[which]
+                if (!(acc.uuid == spec.uuid && acc.providerId == spec.providerId)) {
+                    AccountSessionCoordinator.emitSwitchAccountRequested(acc.providerId, acc.uuid)
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun buildNativeHierarchy() {
@@ -1549,7 +1607,49 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
+
+        balloonAvatar = FrameLayout(this)
+        balloonName = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 12f; maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(7) }
+        }
+        balloon = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E6111827")); cornerRadius = dp(99).toFloat()
+                setStroke(dp(1), Color.parseColor("#4ADE80"))
+            }
+            elevation = dp(6).toFloat()
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(14); bottomMargin = dp(96)
+            }
+            addView(balloonAvatar, LinearLayout.LayoutParams(dp(30), dp(30)))
+            addView(balloonName)
+            var downX = 0f; var downY = 0f; var startX = 0f; var startY = 0f; var moved = false
+            setOnTouchListener { v, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = ev.rawX; downY = ev.rawY; startX = v.x; startY = v.y; moved = false; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downX; val dy = ev.rawY - downY
+                        if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(10)) moved = true
+                        if (moved) { v.x = startX + dx; v.y = startY + dy }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> { if (!moved) showAccountSwitcher(); true }
+                    else -> false
+                }
+            }
+            setOnLongClickListener {
+                visibility = View.GONE
+                Toast.makeText(this@AccountWebActivity, "Balloon disembunyikan. Buka ulang akun untuk memunculkan lagi.", Toast.LENGTH_LONG).show()
+                true
+            }
+        }
         root.addView(column)
+        root.addView(balloon)
         root.addView(popupOverlayRoot)
         root.addView(downloadBannerRoot)
         root.addView(fullscreenContainer)

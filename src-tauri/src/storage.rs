@@ -326,6 +326,8 @@ pub struct AccountRecord {
   pub timezone: Option<String>,
   #[serde(default)]
   pub avatar_url: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub custom_avatar_url: Option<String>,
   #[serde(default)]
   pub quota_text: Option<String>,
   #[serde(default)]
@@ -1053,6 +1055,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         route_mode,
         timezone,
         avatar_url,
+        custom_avatar_url: obj.get("customAvatarUrl").and_then(|v| v.as_str()).map(ToString::to_string),
         quota_text,
         quota_percent,
         quota_detail,

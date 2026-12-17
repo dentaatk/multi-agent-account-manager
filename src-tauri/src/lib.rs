@@ -118,6 +118,36 @@ async fn rename_account(
     .await
 }
 
+
+#[tauri::command]
+async fn set_account_avatar(
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: String,
+  uuid: String,
+  avatar_url: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  mgr.set_account_avatar(&provider_id, &uuid, avatar_url).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FreeRamResult { warm_closed: usize, message: String }
+
+#[tauri::command]
+async fn free_ram(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<FreeRamResult, String> {
+  let (warm_closed, mut message) = mgr.free_ram(&app).await;
+  #[cfg(target_os = "android")]
+  {
+    if let Ok(v) = platform::mobile::free_memory(&app).await {
+      if let Some(m) = v.get("message").and_then(|x| x.as_str()) { message = m.to_string(); }
+    }
+  }
+  Ok(FreeRamResult { warm_closed, message })
+}
+
 #[tauri::command]
 async fn copy_account_cookie(
   app: AppHandle,
@@ -1957,6 +1987,8 @@ pub fn run() {
       select_provider,
       add_account,
       rename_account,
+      set_account_avatar,
+      free_ram,
       test_account_proxy,
       update_relay_proxy_settings,
       fetch_subscription_nodes,

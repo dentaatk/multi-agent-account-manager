@@ -6,7 +6,7 @@ import app.tauri.plugin.JSObject
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicLong
 
-data class AccountCardSpec(val providerId: String, val uuid: String, val alias: String, val providerName: String)
+data class AccountCardSpec(val providerId: String, val uuid: String, val alias: String, val providerName: String, val avatarUrl: String? = null)
 
 data class AndroidAccountSessionSpec(
     val providerId: String,

@@ -2579,7 +2579,7 @@ function renderDesktopContactsTab(
                                     const av = resolveAccountAvatarUrl(acc);
                                     return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
                                   })()}
-                                  ${renderPresencePip(presence)}
+                                  ${getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid)) > 0 ? renderUnreadBadgeHtml(getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid))) : renderPresencePip(presence)}
                                 </div>
                                 <div class="wx-contact-meta">
                                   <div class="wx-contact-name-row">
@@ -3382,8 +3382,9 @@ function resolveGroupMessageSenderName(state: ManagerSnapshot, msg: GroupChatMes
 }
 
 function resolveAccountAvatarUrl(
-  acc?: { providerId?: string; avatarUrl?: string | null } | null
+  acc?: { providerId?: string; avatarUrl?: string | null; customAvatarUrl?: string | null } | null
 ): string | undefined {
+  if (acc?.customAvatarUrl) return acc.customAvatarUrl;
   if (acc?.avatarUrl) return acc.avatarUrl;
   if (acc?.providerId === "dot") return "/logos/dot.png";
   return undefined;
@@ -6831,6 +6832,14 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           </div>
           <div id="vpn-proton-status" class="me-cell-sub" style="margin-top:8px"></div>
         </div>
+        <div class="me-section-title">Memori</div>
+        <div class="me-section" style="padding:12px">
+          <div class="me-cell-sub" id="ram-info">Akun latar belakang hangat: ${state.warmAccounts.length}. Bebaskan RAM menutup akun latar + cache, login tetap aman.</div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="ram-free-btn" class="wx-pill-btn primary" type="button">Bebaskan RAM</button>
+          </div>
+          <div id="ram-free-result" class="me-cell-sub" style="margin-top:8px">${escapeHtml(ramFreeResult)}</div>
+        </div>
         <div class="me-section-title">${tHtml("账号与协作")}</div>
         <div class="me-section">
           <button id="open-dashboard-btn" class="me-cell" type="button">
@@ -6940,6 +6949,58 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
       </div>
     </div>
   `;
+}
+
+
+let accountInfoPopup: { providerId: string; uuid: string } | null = null;
+let ramFreeResult = "";
+
+function renderAccountInfoPopup(state: ManagerSnapshot): string {
+  if (!accountInfoPopup) return "";
+  const acc = state.accounts.find(
+    (a) => a.providerId === accountInfoPopup!.providerId && a.uuid === accountInfoPopup!.uuid
+  );
+  if (!acc) return "";
+  const prov = state.providers.find((x) => x.id === acc.providerId);
+  const d = acc.quotaDetail;
+  const av = resolveAccountAvatarUrl(acc);
+  const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
+  const row = (label: string, value: string, sub: string | null, pct: number | null) => `
+    <div class="acc-info-quota">
+      <div class="acc-info-quota-top"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>
+      ${pct !== null ? `<div class="acc-info-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>` : ""}
+      ${sub ? `<div class="acc-info-sub">${escapeHtml(sub)}</div>` : ""}
+    </div>`;
+  const quotaHtml = d
+    ? row(d.planLabel || "Weekly", typeof d.planUsedPercent === "number" ? `${d.planUsedPercent}% terpakai` : d.planValue, d.planSubtext, d.planUsedPercent) +
+      (d.extraLabel || d.extraValue
+        ? row(d.extraLabel || "Additional", typeof d.extraUsedPercent === "number" ? `${d.extraUsedPercent}% terpakai` : d.extraValue || "", d.extraSubtext, d.extraUsedPercent)
+        : "")
+    : acc.quotaText
+      ? `<div class="acc-info-sub">${escapeHtml(acc.quotaText)}</div>`
+      : `<div class="acc-info-sub">Kuota belum tersinkron. Ketuk Segarkan.</div>`;
+  return `
+  <div class="acc-info-overlay" id="acc-info-overlay">
+    <div class="acc-info-card" role="dialog" aria-label="Info akun">
+      <div class="acc-info-head">
+        <div class="acc-info-avatar">${av ? `<img src="${escapeHtml(av)}" alt="" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}${unread > 0 ? renderUnreadBadgeHtml(unread) : ""}</div>
+        <div class="acc-info-meta">
+          <div class="acc-info-name">${escapeHtml(acc.alias)}</div>
+          <div class="acc-info-sub">${escapeHtml(prov?.shortName ?? acc.providerId)}${unread > 0 ? ` · ${unread} balasan belum dibaca` : ""}</div>
+        </div>
+        <button class="acc-info-close" id="acc-info-close" type="button" aria-label="Tutup">✕</button>
+      </div>
+      ${quotaHtml}
+      <div class="acc-info-actions">
+        <button class="wx-pill-btn" id="acc-info-refresh" type="button">Segarkan</button>
+        <button class="wx-pill-btn" id="acc-info-photo" type="button">Foto galeri</button>
+        ${acc.customAvatarUrl ? `<button class="wx-pill-btn" id="acc-info-photo-del" type="button">Hapus foto</button>` : ""}
+        <button class="wx-pill-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">Edit</button>
+        <button class="wx-pill-btn primary" id="acc-info-open" type="button">Buka akun</button>
+      </div>
+      <input id="acc-info-file" type="file" accept="image/*" hidden />
+    </div>
+  </div>`;
 }
 
 function renderDownloadToast(): string {
@@ -9181,7 +9242,9 @@ function render(): void {
           ${renderGroupRightStage(snapshot)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
-          ${renderModal(snapshot, provider)}
+          ${renderAccountInfoPopup(snapshot)}
+          ${renderAccountInfoPopup(snapshot)}
+        ${renderModal(snapshot, provider)}
         </div>
       `;
     } else {
@@ -9210,7 +9273,9 @@ function render(): void {
           </nav>
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
-          ${renderModal(snapshot, provider)}
+          ${renderAccountInfoPopup(snapshot)}
+          ${renderAccountInfoPopup(snapshot)}
+        ${renderModal(snapshot, provider)}
         </div>
       `;
     }
@@ -9223,6 +9288,8 @@ function render(): void {
         ${renderDesktopStageArea(snapshot, provider, isGroupsView)}
         ${renderDesktopNoticeToast(snapshot)}
         ${renderDownloadToast()}
+        ${renderAccountInfoPopup(snapshot)}
+          ${renderAccountInfoPopup(snapshot)}
         ${renderModal(snapshot, provider)}
       </div>
     `;
@@ -11517,6 +11584,81 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       relayBypassTunDraft: relayCfg?.bypassTun ?? true,
     });
   };
+
+
+  // muse-multi + muse-king: tekan lama kartu akun -> popup token
+  {
+    let pressTimer: number | null = null;
+    let suppressClickUntil = 0;
+    document.addEventListener("click", (ev) => {
+      if (Date.now() < suppressClickUntil) { ev.stopPropagation(); ev.preventDefault(); }
+    }, true);
+    document.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
+      const openPopup = () => {
+        const uuid = row.dataset.switchUuid;
+        if (!uuid) return;
+        suppressClickUntil = Date.now() + 700;
+        accountInfoPopup = { providerId: resolveElementProviderId(row, provider.id), uuid };
+        render();
+      };
+      row.addEventListener("pointerdown", (ev) => {
+        if ((ev.target as HTMLElement).closest("button")) return;
+        pressTimer = window.setTimeout(openPopup, 550);
+      });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((n) =>
+        row.addEventListener(n, () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } })
+      );
+      row.addEventListener("contextmenu", (ev) => { ev.preventDefault(); openPopup(); });
+    });
+    const closePopup = () => { accountInfoPopup = null; render(); };
+    document.querySelector("#acc-info-close")?.addEventListener("click", closePopup);
+    document.querySelector("#acc-info-overlay")?.addEventListener("click", (ev) => {
+      if (ev.target === ev.currentTarget) closePopup();
+    });
+    document.querySelector("#acc-info-refresh")?.addEventListener("click", async () => {
+      await callCommand("trigger_quota_sync", {});
+    });
+    document.querySelector("#acc-info-open")?.addEventListener("click", async () => {
+      if (!accountInfoPopup) return;
+      const { providerId, uuid } = accountInfoPopup;
+      accountInfoPopup = null;
+      await openAccountSession(providerId as ProviderId, uuid);
+    });
+    const fileInput = document.querySelector<HTMLInputElement>("#acc-info-file");
+    document.querySelector("#acc-info-photo")?.addEventListener("click", () => fileInput?.click());
+    document.querySelector("#acc-info-photo-del")?.addEventListener("click", async () => {
+      if (!accountInfoPopup) return;
+      await callCommand("set_account_avatar", { ...accountInfoPopup, avatarUrl: null });
+    });
+    fileInput?.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      if (!file || !accountInfoPopup) return;
+      const target = { ...accountInfoPopup };
+      try {
+        const bmp = await createImageBitmap(file);
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        canvas.width = size; canvas.height = size;
+        const ctx = canvas.getContext("2d")!;
+        const side = Math.min(bmp.width, bmp.height);
+        ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        await callCommand("set_account_avatar", { ...target, avatarUrl: dataUrl });
+      } catch (e) {
+        if (snapshot) { snapshot = { ...snapshot, notice: `Foto gagal: ${String(e)}` }; render(); }
+      }
+    });
+    document.querySelector("#ram-free-btn")?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget as HTMLButtonElement;
+      btn.disabled = true; btn.textContent = "Membebaskan...";
+      try {
+        const r = await invoke<{ warmClosed: number; message: string }>("free_ram");
+        ramFreeResult = r.message;
+        snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+      } catch (e) { ramFreeResult = String(e); }
+      render();
+    });
+  }
 
   document.querySelector("#proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
   document.querySelector("#settings-open-proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);

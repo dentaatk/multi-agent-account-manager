@@ -72,7 +72,7 @@ class OpenSessionArgs {
 }
 
 @InvokeArg
-class AccountCardArg { var providerId: String = ""; var uuid: String = ""; var alias: String = ""; var providerName: String = "" }
+class AccountCardArg { var providerId: String = ""; var uuid: String = ""; var alias: String = ""; var providerName: String = ""; var avatarUrl: String? = null }
 
 @InvokeArg
 class UpdateTitleArgs {
@@ -203,6 +203,20 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun freeMemory(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                WebView(activity).apply { clearCache(true); destroy() }
+                System.gc()
+                val am = activity.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+                val availMb = mi.availMem / (1024 * 1024)
+                invoke.resolve(JSObject().apply { put("message", "RAM dibebaskan: cache WebView dibersihkan, RAM bebas ${availMb} MB. Login tetap aman.") })
+            } catch (t: Throwable) { invoke.reject(t.message ?: "Gagal bebaskan RAM") }
+        }
+    }
+
+    @Command
     fun setUiLanguage(invoke: Invoke) {
         AccountSessionLanguage.english = invoke.parseArgs(UiLanguageArgs::class.java).english
         invoke.resolve(JSObject())
@@ -269,7 +283,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
-                        accounts = args.accounts.map { AccountCardSpec(it.providerId, it.uuid, it.alias, it.providerName) },
+                        accounts = args.accounts.map { AccountCardSpec(it.providerId, it.uuid, it.alias, it.providerName, it.avatarUrl) },
                     )
 
                     val existing = AccountSessionCoordinator.beginSession(spec)
