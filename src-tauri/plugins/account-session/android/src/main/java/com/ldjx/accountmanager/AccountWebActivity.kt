@@ -557,7 +557,7 @@ class AccountWebActivity : AppCompatActivity() {
         """
 
         private const val ANDROID_DOWNLOAD_BRIDGE_NAME = "__maamAndroidDownload"
-        private const val MAX_BLOB_DOWNLOAD_BYTES = 256L * 1024L * 1024L
+        private const val MAX_BLOB_DOWNLOAD_BYTES = 2L * 1024L * 1024L * 1024L
 
         private val DOWNLOAD_HINT_EXTENSIONS = setOf(
             "pdf", "zip", "rar", "7z", "tar", "gz", "tgz",
@@ -3027,7 +3027,7 @@ class AccountWebActivity : AppCompatActivity() {
                         activeBlobSessions.remove(token)
                         runCatching { active.stream.close() }
                         active.tempFile.delete()
-                        onDownloadFailed(active.generation, "File melebihi batas ukuran 256MB")
+                        onDownloadFailed(active.generation, "File melebihi batas ukuran 2GB")
                         return
                     }
                     active.stream.write(bytes)
@@ -3129,7 +3129,7 @@ class AccountWebActivity : AppCompatActivity() {
             output.write(buf, 0, n)
             total += n
             if (total > MAX_BLOB_DOWNLOAD_BYTES * 4) {
-                throw IllegalStateException("File melebihi batas ukuran 1GB")
+                throw IllegalStateException("File melebihi batas ukuran 8GB")
             }
         }
         output.flush()

@@ -3016,7 +3016,7 @@ function renderDesktopDetailDrawer(
   const lightweight = usesNativeDirectStage(acc);
   const presence = resolveAccountPresence(state, acc);
   const canToggleLightweight =
-    (acc.providerId === "hark" || acc.providerId === "muse") &&
+    acc.providerId === "muse" &&
     (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
 
   return `
@@ -3028,7 +3028,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name" title="${escapeHtml(acc.alias)}">${escapeHtml(acc.alias)}</span>
             <span class="wx-brand-tag">${escapeHtml(prov?.shortName ?? acc.providerId)}</span>
           </div>
-          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "xiaodou" || acc.providerId === "dot" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${lightweight ? t("⚡ 轻量原生协议") : acc.providerId !== "muse" && acc.authState === "authenticated" ? "Web asli" : t("网页隔离模式")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
@@ -3135,7 +3135,7 @@ function renderDesktopStageArea(
         ? t("独立代理")
         : "";
     const supportsLightweight =
-      (activeAcc.providerId === "hark" || activeAcc.providerId === "muse") &&
+      activeAcc.providerId === "muse" &&
       (activeAcc.authState === "authenticated" || Boolean(activeAcc.lightweightChat));
     const modeHtml = supportsLightweight
       ? `
@@ -5013,7 +5013,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ).join("")}
           </div>
           <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>
-          ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse") ? `
+          ${!creating && currentAcc?.providerId === "muse" ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
               <span>${tHtml("原生轻量单聊模式（直接用协议卡片对话并释放右侧 WebView 内存；遇到授权确认或复杂网页操作时可随时切回网页端）")}</span>
@@ -6259,7 +6259,7 @@ function renderAccountRowHtml(
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(acc.alias)}">${escapeHtml(acc.alias)}</span>
             ${proxyBadgeHtml}
-            ${(acc.providerId === "hark" || acc.providerId === "muse" || acc.providerId === "dot") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
+            ${acc.providerId === "muse" && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
             ${shortcutHint}
             ${timezoneBadgeHtml}
             ${alertBadgeHtml}
@@ -6278,7 +6278,7 @@ function renderAccountRowHtml(
           ${!isMobile ? `
             <button class="action-icon-btn ${switching ? "spinning" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-reload-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("强制刷新页面")}" type="button" ${switching ? "disabled" : ""}>${ICON_REFRESH}</button>
           ` : ""}
-          ${(acc.providerId === "hark" || acc.providerId === "muse") && (acc.authState === "authenticated" || acc.lightweightChat) ? `
+          ${acc.providerId === "muse" && (acc.authState === "authenticated" || acc.lightweightChat) ? `
             <button class="action-icon-btn lightweight-toggle-btn ${acc.lightweightChat ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${acc.lightweightChat ? "1" : "0"}" title="${acc.lightweightChat ? t("当前为原生轻量单聊，点击切回网页端") : t("开启原生轻量单聊（省内存防遮挡）")}" aria-label="${tHtml("切换原生轻量单聊")}" type="button">${ICON_BOLT}</button>
           ` : ""}
           ${supportsCookieCopy ? `
@@ -6971,6 +6971,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
 
 
 let accountInfoPopup: { providerId: string; uuid: string } | null = null;
+let webAsliTransitionKey = "";
 let suppressClickUntil = 0;
 let suppressListenerInstalled = false;
 let ramFreeBusy = false;
@@ -6992,15 +6993,18 @@ function renderAccountInfoPopup(state: ManagerSnapshot): string {
       ${pct !== null ? `<div class="acc-info-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>` : ""}
       ${sub ? `<div class="acc-info-sub">${escapeHtml(sub)}</div>` : ""}
     </div>`; };
-  // Mode langsung ringan selain Muse: Cue/Xiaodou/Dot selalu langsung,
-  // Hark (dan Muse) bisa diganti di sini, situs kustom tetap web (tanpa protokol).
-  const alwaysDirect =
-    acc.providerId === "cue" || acc.providerId === "xiaodou" || acc.providerId === "dot";
+  // Selain Muse langsung web asli; hanya Muse yang bisa ganti mode ringan.
   const canToggleDirect =
-    (acc.providerId === "hark" || acc.providerId === "muse") &&
+    acc.providerId === "muse" &&
     (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
-  const directOn = alwaysDirect || Boolean(acc.lightweightChat);
-  const modeLabel = directOn ? "⚡ Langsung ringan" : "Mode web";
+  const modeLabel =
+    acc.providerId !== "muse"
+      ? acc.authState === "authenticated"
+        ? "Web asli"
+        : "Login dulu"
+      : acc.lightweightChat
+        ? "⚡ Langsung ringan"
+        : "Mode web";
   const quotaHtml = d
     ? row(d.planLabel || "Weekly", clampPct(d.planUsedPercent) !== null ? `${clampPct(d.planUsedPercent) ?? 0}% terpakai` : d.planValue, d.planSubtext, d.planUsedPercent) +
       (d.extraLabel || d.extraValue
@@ -7055,12 +7059,14 @@ function renderDownloadToast(): string {
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  if (acc.providerId === "xiaodou" || acc.providerId === "dot") return true;
-  if (acc.authState !== "authenticated") return false;
-  return (
-    acc.providerId === "cue" ||
-    ((acc.providerId === "hark" || acc.providerId === "muse") && Boolean(acc.lightweightChat))
-  );
+  // Selain Muse langsung web asli (Hark/Cue/Xiaodou/Dot/kustom).
+  // Layar native hanya untuk login Xiaodou/Dot yang belum masuk
+  // (QR/OAuth/tempel token) dan mode ringan Muse bila dinyalakan.
+  if (acc.providerId === "xiaodou" || acc.providerId === "dot") {
+    return acc.authState !== "authenticated";
+  }
+  if (acc.providerId !== "muse") return false;
+  return acc.authState === "authenticated" && Boolean(acc.lightweightChat);
 }
 
 type DirectShellConfig = {
@@ -7357,8 +7363,8 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
     ? ""
     : ' accept=".txt,.md,.markdown,.json,.yaml,.yml,.toml,.xml,.csv,.log,.ts,.tsx,.js,.jsx,.rs,.py,.go,.java,.kt,.swift,.c,.cpp,.h,.css,.scss,.html,.sql,.sh,.zsh,.env,.conf,.ini"';
   const attachTitle = supportsBinaryUpload
-    ? t("附加图片、文件或文本代码（最多 3 个，单文件 ≤ 8MB）")
-    : t("附加文本或代码文件（最多 3 个，单文件 ≤ 60KB）");
+    ? "Lampiran gambar/file/teks (maks 10, 50MB/file)"
+    : "Lampiran teks/kode (maks 10, 512KB/file)";
   const inputPlaceholder = isMobile
     ? t("给 {0} 发消息…", cfg.displayName)
     : supportsBinaryUpload
@@ -7976,10 +7982,8 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
       (a) => a.providerId === "cue" && a.uuid === state.activeAccount?.uuid
     );
     if (activeCue) {
-      if (activeCue.authState === "authenticated") {
-        return renderNativeDirectStageCard(state, provider, activeCue, false);
-      }
-      if (state.cueBrowserWaitingUuid === activeCue.uuid) {
+      // Cue yang sudah login langsung web asli; native hanya layar tunggu login.
+      if (activeCue.authState !== "authenticated" && state.cueBrowserWaitingUuid === activeCue.uuid) {
         return `
           <main class="right-placeholder">
             <div class="stage-card cue-stage-card" data-cue-uuid="${escapeHtml(activeCue.uuid)}">
@@ -8048,10 +8052,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     const activeXd = state.accounts.find(
       (a) => a.providerId === "xiaodou" && a.uuid === state.activeAccount?.uuid
     );
-    if (activeXd) {
-      if (activeXd.authState === "authenticated") {
-        return renderNativeDirectStageCard(state, provider, activeXd, false);
-      }
+    if (activeXd && activeXd.authState !== "authenticated") {
       return `
         <main class="right-placeholder">
           ${renderNativeDirectStageCard(state, provider, activeXd, false)}
@@ -8064,10 +8065,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     const activeDot = state.accounts.find(
       (a) => a.providerId === "dot" && a.uuid === state.activeAccount?.uuid
     );
-    if (activeDot) {
-      if (activeDot.authState === "authenticated") {
-        return renderNativeDirectStageCard(state, provider, activeDot, false);
-      }
+    if (activeDot && activeDot.authState !== "authenticated") {
       return `
         <main class="right-placeholder">
           ${renderNativeDirectStageCard(state, provider, activeDot, false)}
@@ -8076,10 +8074,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     }
   }
 
-  if (
-    (provider.id === "hark" || provider.id === "muse") &&
-    state.activeAccount?.providerId === provider.id
-  ) {
+  if (provider.id === "muse" && state.activeAccount?.providerId === provider.id) {
     const activeAcc = state.accounts.find(
       (a) => a.providerId === provider.id && a.uuid === state.activeAccount?.uuid
     );
@@ -9180,7 +9175,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <div id="group-mention-menu" class="group-mention-menu" hidden></div>
           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
           <div class="group-input-row">
-            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="Lampiran file/video/gambar (maks 3, 8MB/file)" ${groupSending ? "disabled" : ""}>+</button>
+            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="Lampiran file/video/gambar (maks 10, 50MB/file)" ${groupSending ? "disabled" : ""}>+</button>
             <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
             <textarea
               id="group-chat-input"
@@ -10885,11 +10880,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const current = [...(groupAttachedFiles[gid] ?? [])];
     groupAttachError = "";
     for (const file of Array.from(input.files)) {
-      if (current.length >= 3) { groupAttachError = "Maks 3 lampiran."; break; }
-      if (file.size > 8 * 1024 * 1024) { groupAttachError = `File ${file.name} lebih dari 8MB.`; continue; }
+      if (current.length >= 10) { groupAttachError = "Maks 10 lampiran."; break; }
+      if (file.size > 50 * 1024 * 1024) { groupAttachError = `File ${file.name} lebih dari 50MB.`; continue; }
       const mime = (file.type || "application/octet-stream").trim();
       try {
-        if (file.size <= 60 * 1024 && !mime.startsWith("image/") && !mime.startsWith("video/")) {
+        if (file.size <= 512 * 1024 && !mime.startsWith("image/") && !mime.startsWith("video/")) {
           const text = await file.text();
           if (!text.includes("\u0000")) { current.push({ name: file.name, mimeType: mime, size: file.size, isBinary: false, textContent: text }); continue; }
         }
@@ -12284,7 +12279,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         a.uuid === state.activeAccount?.uuid
     );
     if (!candidate) return null;
-    if (candidate.providerId === "cue" || candidate.providerId === "xiaodou" || usesNativeDirectStage(candidate)) {
+    if (
+      (candidate.providerId === "cue" && candidate.authState !== "authenticated") ||
+      usesNativeDirectStage(candidate)
+    ) {
       return {
         providerId: candidate.providerId,
         uuid: candidate.uuid,
@@ -12385,15 +12383,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const appendDirectFiles = async (files: FileList | File[] | null) => {
       if (!files || files.length === 0) return;
       const canBinary = activeDirectPid === "hark" || activeDirectPid === "muse";
-      const maxSize = canBinary ? 8 * 1024 * 1024 : 60 * 1024;
+      const maxSize = canBinary ? 50 * 1024 * 1024 : 512 * 1024;
       const current = directAttachedFiles[activeDraftKey] ?? [];
       for (const file of Array.from(files)) {
-        if (current.length >= 3) {
-          cueStageError = t("单次最多附加 3 个文件");
+        if (current.length >= 10) {
+          cueStageError = "Maks 10 lampiran sekali kirim.";
           break;
         }
         if (file.size > maxSize) {
-          cueStageError = t("文件「{0}」超过 {1} 限制", file.name, canBinary ? "8MB" : "60KB");
+          cueStageError = `File ${file.name} lebih dari ${canBinary ? "50MB" : "512KB"}.`;
           continue;
         }
         const mime = (file.type || "application/octet-stream").trim();
@@ -12411,7 +12409,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             });
             continue;
           }
-          if (file.size <= 60 * 1024 && !isImg) {
+          if (file.size <= 512 * 1024 && !isImg) {
             const text = await file.text();
             if (!text.includes("\u0000")) {
               current.push({
@@ -14947,6 +14945,29 @@ async function bootstrap(): Promise<void> {
     }
     saveScrollPosition();
     snapshot = nextSnapshot;
+    // Login Xiaodou/Dot beres di layar native -> langsung web asli.
+    if (modal.kind === "cue-auth" && isMobilePlatform(snapshot.platform)) {
+      const cueModal = modal;
+      const pid = cueModal.providerId ?? "cue";
+      const acc = snapshot.accounts.find((a) => a.providerId === pid && a.uuid === cueModal.uuid);
+      const key = `${pid}:${cueModal.uuid}`;
+      if (
+        acc &&
+        pid !== "muse" &&
+        pid !== "api" &&
+        pid !== "cli" &&
+        acc.authState === "authenticated" &&
+        webAsliTransitionKey !== key
+      ) {
+        webAsliTransitionKey = key;
+        const uuid = cueModal.uuid;
+        void (async () => {
+          await setModal({ kind: "none" });
+          await callCommand("switch_account", { providerId: pid, uuid });
+          webAsliTransitionKey = "";
+        })();
+      }
+    }
     syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
     syncViewModeFromSnapshot(snapshot);
     if (snapshot.activeAccount || !snapshot.switchingAccount) {

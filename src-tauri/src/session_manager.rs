@@ -6559,11 +6559,9 @@ impl SessionManager {
         auth_state: initial_auth,
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        // Selain Muse: Hark/Cue/Xiaodou/Dot mode langsung ringan sejak awal.
-        // Cue selalu native; Hark login tetap lewat web sampai terautentikasi,
-        // sesudah itu chat langsung tanpa WebView (bisa dimatikan di popup akun).
-        lightweight_chat: provider_id.is_hark()
-          || provider_id.is_cue()
+        // Selain Muse langsung web asli. Flag ini untuk Cue/Xiaodou/Dot
+        // hanya penanda protokol grup/Tim + refresh kuota, bukan layar akun.
+        lightweight_chat: provider_id.is_cue()
           || provider_id.is_xiaodou()
           || provider_id.is_dot(),
         cue_agents: Vec::new(),
@@ -11299,12 +11297,26 @@ impl SessionManager {
   }
 
   fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
-    acc.provider_id.is_xiaodou()
-      || acc.provider_id.is_dot()
-      || (acc.auth_state == AuthState::Authenticated
-        && (acc.provider_id.is_cue()
-          || ((acc.provider_id.is_hark() || acc.provider_id.is_muse())
-            && acc.lightweight_chat)))
+    // Selain Muse langsung web asli (Hark/Cue/Xiaodou/Dot/kustom).
+    // Layar native hanya untuk login Xiaodou/Dot yang belum masuk
+    // (QR/OAuth/tempel token) dan mode ringan Muse bila dinyalakan.
+    // Protokol langsung tetap dipakai grup/Tim, bukan layar akun tunggal.
+    if acc.provider_id.is_xiaodou() || acc.provider_id.is_dot() {
+      return acc.auth_state != AuthState::Authenticated;
+    }
+    acc.provider_id.is_muse()
+      && acc.auth_state == AuthState::Authenticated
+      && acc.lightweight_chat
+  }
+
+  // Alamat web asli akun: Cue yang sudah login masuk cue.im langsung,
+  // bukan halaman login desktop (entry_url) yang bisa muter.
+  fn web_entry_url(spec: &crate::providers::ProviderSpec, acc: &AccountRecord) -> String {
+    if acc.provider_id.is_cue() && acc.auth_state == AuthState::Authenticated {
+      spec.info.homepage_url.clone()
+    } else {
+      spec.info.entry_url.clone()
+    }
   }
 
   async fn read_protocol_cookie_header_for_key(
@@ -11691,8 +11703,8 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Pengenal layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
-    if !provider_id.is_hark() && !provider_id.is_muse() && !provider_id.is_dot() {
-      return Err("Hanya akun Hark, Muse, dan Dot yang mendukung peralihan mode chat pribadi ringan asli".to_string());
+    if !provider_id.is_muse() {
+      return Err("Selain Muse langsung web asli; mode ringan hanya untuk Muse".to_string());
     }
     let key = AccountKey {
       provider_id: provider_id.clone(),
@@ -17779,7 +17791,8 @@ impl SessionManager {
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("UUID tidak valid: {err}"))?;
       let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      (proxy_url, timezone, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url))
+      let entry_url = pending_url.unwrap_or_else(|| Self::web_entry_url(&spec, account));
+      (proxy_url, timezone, uuid, profile_dir, entry_url)
     };
     let uses_proxy = proxy_url.is_some();
 
@@ -18575,7 +18588,7 @@ impl SessionManager {
       let target_entry_url = locked
         .pending_open_urls
         .remove(&key)
-        .unwrap_or_else(|| spec.info.entry_url.clone());
+        .unwrap_or_else(|| Self::web_entry_url(&spec, &account));
       locked.active_slot = Some(ActiveSessionSlot {
         account_key: key,
         view_instance_id,
