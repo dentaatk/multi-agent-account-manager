@@ -317,14 +317,16 @@ async fn backend_api_json(
     .unwrap_or_else(|| "Autentikasi ChatGPT Dot kedaluwarsa. Masuk kembali.".to_string());
     return ProtocolOutcome::NeedsAuth(msg);
   }
-  if status.as_u16() == 403 {
+  if status.as_u16() == 403 || status.as_u16() == 404 {
+    // 404 dari backend Dot = akun belum kebagian Dot (gratis / belum rollout),
+    // bukan halaman rusak. Jelaskan jujur, jangan lempar ke web /dots (404 juga).
     let msg = non_empty_str(
       parsed
         .get("detail")
         .and_then(|d| d.get("message").or(Some(d)))
         .or_else(|| parsed.get("message")),
     )
-    .unwrap_or_else(|| "Akun saat ini belum memiliki izin Dot atau memerlukan langganan Plus / Pro".to_string());
+    .unwrap_or_else(|| "Dot belum tersedia untuk akun ini. Dot perlu ChatGPT Plus/Pro; akun gratis belum bisa. Pakai akun Plus/Pro atau pilih mode lain.".to_string());
     return ProtocolOutcome::FallbackWebView(msg);
   }
   if !status.is_success() {
@@ -2070,9 +2072,9 @@ fn map_asb_error<T>(status_code: u16, body: &Value, raw_text: &str) -> ProtocolO
       msg.unwrap_or_else(|| "Autentikasi ChatGPT Dot kedaluwarsa. Masuk kembali.".to_string()),
     );
   }
-  if status_code == 403 || code == Some(7) {
+  if status_code == 403 || status_code == 404 || code == Some(7) || code == Some(5) {
     return ProtocolOutcome::FallbackWebView(
-      msg.unwrap_or_else(|| "Akun saat ini belum memiliki izin Dot atau memerlukan langganan Plus / Pro".to_string()),
+      msg.unwrap_or_else(|| "Dot belum tersedia untuk akun ini. Dot perlu ChatGPT Plus/Pro; akun gratis belum bisa. Pakai akun Plus/Pro atau pilih mode lain.".to_string()),
     );
   }
   let detail = msg.unwrap_or_else(|| {

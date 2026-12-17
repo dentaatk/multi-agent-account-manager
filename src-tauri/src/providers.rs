@@ -266,8 +266,8 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         short_name: "Dot".to_string(),
         enabled: true,
         status_text: "Aktif".to_string(),
-        entry_url: "https://chatgpt.com/dots".to_string(),
-        homepage_url: "https://chatgpt.com/dots".to_string(),
+        entry_url: "https://chatgpt.com/".to_string(),
+        homepage_url: "https://chatgpt.com/".to_string(),
         callback_origins: vec![
           "https://chatgpt.com".to_string(),
           "https://chat.openai.com".to_string(),

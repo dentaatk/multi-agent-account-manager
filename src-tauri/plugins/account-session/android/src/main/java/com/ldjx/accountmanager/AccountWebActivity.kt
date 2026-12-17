@@ -2429,9 +2429,16 @@ class AccountWebActivity : AppCompatActivity() {
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                val cleanUa = sanitizeAndroidUserAgent(userAgentString)
-                if (cleanUa != userAgentString) {
-                    userAgentString = cleanUa
+                if (spec.providerId == "dot") {
+                    // chatgpt.com/dots tidak mendukung browser HP (404 dgn UA mobile).
+                    // Samarkan desktop supaya halaman Dot/login ChatGPT terbuka normal.
+                    userAgentString =
+                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+                } else {
+                    val cleanUa = sanitizeAndroidUserAgent(userAgentString)
+                    if (cleanUa != userAgentString) {
+                        userAgentString = cleanUa
+                    }
                 }
             }
             if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {

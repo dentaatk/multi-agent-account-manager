@@ -208,7 +208,7 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
         "[data-testid*=\"conversation-turn\" i]",
       ]),
       new_chat_selectors: svec(&["a[href=\"/dots\"]", "button[aria-label*=\"New\" i]"]),
-      new_chat_url: Some("https://chatgpt.com/dots".to_string()),
+      new_chat_url: Some("https://chatgpt.com/".to_string()),
       thread_url_patterns: svec(&["/dots/", "/c/"]),
       transient_status_words: svec(&["Thinking", "Working", "Searching", "正在思考"]),
       chat_api_patterns: svec(&["/grpc", "/backend-api/", "/api/auth/session"]),

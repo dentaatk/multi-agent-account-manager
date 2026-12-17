@@ -16371,7 +16371,7 @@ impl SessionManager {
                       let _ = wv.navigate(u);
                     }
                   } else if key.provider_id.is_dot() {
-                    if let Ok(u) = Url::parse("https://chatgpt.com/dots") {
+                    if let Ok(u) = Url::parse("https://chatgpt.com/") {
                       let _ = wv.navigate(u);
                     }
                   }
@@ -19623,7 +19623,7 @@ impl SessionManager {
                   let _ = main_wv.navigate(u);
                 }
               } else if key.provider_id.is_dot() {
-                if let Ok(u) = Url::parse("https://chatgpt.com/dots") {
+                if let Ok(u) = Url::parse("https://chatgpt.com/") {
                   let _ = main_wv.navigate(u);
                 }
               }
