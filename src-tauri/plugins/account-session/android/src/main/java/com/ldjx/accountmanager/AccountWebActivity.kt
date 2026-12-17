@@ -1943,9 +1943,24 @@ class AccountWebActivity : AppCompatActivity() {
                     cancelPendingFileChooser()
                     pendingFilePathCallback = filePathCallback
                     val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                    // Sebagian situs (Cue) memberi accept berupa ekstensi
+                    // (".pdf") bukan MIME; createIntent lalu menghasilkan
+                    // type tidak valid dan picker kosong/gagal. Saring ke
+                    // MIME valid saja, sisanya buka semua tipe.
+                    val acceptMimes = (fileChooserParams?.acceptTypes ?: emptyArray())
+                        .map { it.trim().lowercase() }
+                        .filter { it.contains('/') && !it.startsWith(".") }
+                        .distinct()
                     val primaryIntent = runCatching {
                         fileChooserParams?.createIntent()?.apply {
                             if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            val rawType = type.orEmpty()
+                            if (rawType.isNotBlank() && !rawType.contains('/')) {
+                                type = "*/*"
+                                if (acceptMimes.isNotEmpty()) {
+                                    putExtra(Intent.EXTRA_MIME_TYPES, acceptMimes.toTypedArray())
+                                }
+                            }
                         }
                     }.getOrNull()
                     if (primaryIntent != null && runCatching { fileChooserLauncher.launch(primaryIntent) }.isSuccess) {
@@ -2441,7 +2456,10 @@ class AccountWebActivity : AppCompatActivity() {
                 setSupportMultipleWindows(supportMultipleWindows)
                 javaScriptCanOpenWindowsAutomatically = false
                 allowFileAccess = false
-                allowContentAccess = false
+                // Wajib true: file pilihan picker unggahan (mis. Cue) datang
+                // sebagai content:// URI; false bikin halaman gagal membaca
+                // file-nya sehingga unggahan diam-diam gagal.
+                allowContentAccess = true
                 mediaPlaybackRequiresUserGesture = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
