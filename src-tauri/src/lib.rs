@@ -603,6 +603,23 @@ async fn export_chat_markdown(
 }
 
 #[tauri::command]
+async fn save_lightweight_media(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  message_id: String,
+  media_index: Option<usize>,
+  url: Option<String>,
+) -> Result<session_manager::LightweightDownloadResult, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman pengelolaan akun yang dapat mengunduh media Mode Ringan".to_string());
+  }
+  mgr
+    .save_lightweight_media(&app, &message_id, media_index, url.as_deref())
+    .await
+}
+
+#[tauri::command]
 async fn set_protocol_capture_enabled(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2030,6 +2047,7 @@ pub fn run() {
       cancel_direct_message,
       retry_direct_message,
       export_chat_markdown,
+      save_lightweight_media,
       set_protocol_capture_enabled,
       export_protocol_capture,
       remove_account,

@@ -728,6 +728,36 @@ body,
   background: #000000;
 }
 
+.lightweight-media-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.lightweight-download-btn {
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lightweight-download-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.group-media-audio {
+  max-width: 320px;
+  width: 100%;
+}
+
 .group-media-file {
   display: inline-flex;
   align-items: center;

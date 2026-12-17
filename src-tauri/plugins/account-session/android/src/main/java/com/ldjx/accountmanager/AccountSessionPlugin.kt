@@ -2,15 +2,20 @@ package com.ldjx.accountmanager
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PersistableBundle
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
@@ -154,6 +159,13 @@ class DownloadApkArgs {
 
 @InvokeArg
 class VpnArgs { var config: String = "" }
+
+@InvokeArg
+class SaveDownloadedFileArgs {
+    var path: String = ""
+    var filename: String = ""
+    var mimeType: String = "application/octet-stream"
+}
 
 @TauriPlugin
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
@@ -942,6 +954,144 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             return conn
         }
         throw IllegalStateException("Terlalu banyak pengalihan jaringan")
+    }
+
+
+    // Mode Ringan: file sudah diunduh backend ke cache aplikasi. Salin
+    // streaming ke koleksi publik yang benar agar video/gambar/audio
+    // muncul di galeri dan file lain muncul di file manager.
+    @Command
+    fun saveDownloadedFile(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveDownloadedFileArgs::class.java)
+        thread {
+            try {
+                val source = File(args.path).canonicalFile
+                val allowedRoots = listOfNotNull(
+                    activity.cacheDir,
+                    activity.filesDir,
+                    activity.getExternalFilesDir(null),
+                    activity.externalCacheDir,
+                ).map { it.canonicalFile }
+                if (!source.isFile || allowedRoots.none { root ->
+                        source.path == root.path || source.path.startsWith(root.path + File.separator)
+                    }) {
+                    throw IllegalArgumentException("File unduhan sementara tidak ditemukan")
+                }
+                val filename = args.filename
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .replace(Regex("[\\u0000-\\u001f<>:\"|?*]"), "_")
+                    .trim()
+                    .take(180)
+                    .ifBlank { "unduhan" }
+                val mimeType = args.mimeType.substringBefore(';').trim().lowercase()
+                    .ifBlank { "application/octet-stream" }
+                val result = copyToPublicDownloads(source, filename, mimeType)
+                invoke.resolve(JSObject().apply {
+                    put("filename", result.first)
+                    put("locationLabel", result.second)
+                })
+            } catch (t: Throwable) {
+                invoke.reject(t.message ?: "Gagal menyimpan unduhan ke file manager")
+            }
+        }
+    }
+
+    private fun copyToPublicDownloads(source: File, filename: String, mimeType: String): Pair<String, String> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = activity.contentResolver
+            val (collectionUri, relativePath, locationLabel) = when {
+                mimeType.startsWith("video/") -> Triple(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_MOVIES}/MusGosip",
+                    "galeri (Movies/MusGosip)",
+                )
+                mimeType.startsWith("image/") -> Triple(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_PICTURES}/MusGosip",
+                    "galeri (Pictures/MusGosip)",
+                )
+                mimeType.startsWith("audio/") -> Triple(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_MUSIC}/MusGosip",
+                    "galeri (Music/MusGosip)",
+                )
+                else -> Triple(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    Environment.DIRECTORY_DOWNLOADS,
+                    "folder Unduhan (file manager)",
+                )
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val itemUri = resolver.insert(collectionUri, values)
+                ?: throw IllegalStateException("Tidak dapat membuat file di file manager")
+            try {
+                resolver.openOutputStream(itemUri, "w")?.use { output ->
+                    FileInputStream(source).use { input -> input.copyTo(output, 64 * 1024) }
+                } ?: throw IllegalStateException("Tidak dapat menulis file unduhan")
+                val updated = resolver.update(
+                    itemUri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                    null,
+                    null,
+                )
+                if (updated <= 0) {
+                    throw IllegalStateException("File tersimpan tapi tidak muncul di file manager")
+                }
+                val actualName = runCatching {
+                    resolver.query(itemUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: filename
+                return actualName to locationLabel
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(itemUri, null, null) }
+                throw t
+            }
+        }
+
+        val dirType = when {
+            mimeType.startsWith("video/") -> Environment.DIRECTORY_MOVIES
+            mimeType.startsWith("image/") -> Environment.DIRECTORY_PICTURES
+            mimeType.startsWith("audio/") -> Environment.DIRECTORY_MUSIC
+            else -> Environment.DIRECTORY_DOWNLOADS
+        }
+        val locationLabel = when (dirType) {
+            Environment.DIRECTORY_MOVIES -> "galeri (Movies/MusGosip)"
+            Environment.DIRECTORY_PICTURES -> "galeri (Pictures/MusGosip)"
+            Environment.DIRECTORY_MUSIC -> "galeri (Music/MusGosip)"
+            else -> "folder Unduhan (file manager)"
+        }
+        val publicBase = Environment.getExternalStoragePublicDirectory(dirType)
+        val publicDir = if (dirType == Environment.DIRECTORY_DOWNLOADS) publicBase else File(publicBase, "MusGosip")
+        if (!publicDir.exists() && !publicDir.mkdirs()) {
+            throw IllegalStateException("Tidak dapat membuat folder unduhan publik")
+        }
+        var dest = File(publicDir, filename)
+        if (dest.exists()) {
+            val dot = filename.lastIndexOf('.')
+            val stem = if (dot > 0) filename.substring(0, dot) else filename
+            val ext = if (dot > 0) filename.substring(dot) else ""
+            var i = 1
+            while (dest.exists()) {
+                dest = File(publicDir, "$stem ($i)$ext")
+                i++
+            }
+        }
+        try {
+            FileInputStream(source).use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output, 64 * 1024) }
+            }
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        }
+        MediaScannerConnection.scanFile(activity, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
+        return dest.name to locationLabel
     }
 
     @Command

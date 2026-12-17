@@ -17,11 +17,13 @@ import type {
   ExportSyncBundleResponse,
   GroupChatMessage,
   GroupChatRecord,
+  GroupMediaAttachment,
   GroupMemberRole,
   GroupSharedSkill,
   GroupWorkflowMode,
   ImportSyncBundleResponse,
   InstallUpdateOutcome,
+  LightweightDownloadResult,
   LanSyncShareInfo,
   ManagerSnapshot,
   NotificationClickTarget,
@@ -366,6 +368,63 @@ function clampPct(p: number | null | undefined): number | null {
 function safeMediaUrl(raw: string): string {
   const u = (raw || "").trim();
   return /^(https:\/\/|data:image\/|data:video\/|blob:)/i.test(u) ? u : "";
+}
+
+const lightweightDownloadsInFlight = new Set<string>();
+
+function lightweightDownloadButtonHtml(msgId: string, mediaIndex: number): string {
+  const key = `${msgId}:${mediaIndex}`;
+  const busy = lightweightDownloadsInFlight.has(key);
+  return `<button class="lightweight-download-btn" data-lightweight-download-msg="${escapeHtml(msgId)}" data-lightweight-download-index="${mediaIndex}" type="button" ${busy ? "disabled" : ""}>${busy ? "Mengunduh…" : "⬇ Unduh ke file manager"}</button>`;
+}
+
+function renderLightweightMediaHtml(msgId: string, m: GroupMediaAttachment, mediaIndex: number): string {
+  const safeUrl = safeMediaUrl(m.url);
+  const label = m.name || (m.kind === "image" ? "Gambar" : m.kind === "video" ? "Video" : m.kind === "audio" ? "Audio" : "File");
+  let preview = "";
+  if (m.kind === "image" && safeUrl) {
+    preview = `<img class="group-media-img" src="${escapeHtml(safeUrl)}" alt="${escapeHtml(label)}" loading="lazy" />`;
+  } else if (m.kind === "video" && safeUrl) {
+    preview = `<video class="group-media-video" src="${escapeHtml(safeUrl)}" controls preload="metadata"></video>`;
+  } else if (m.kind === "audio" && safeUrl) {
+    preview = `<audio class="group-media-audio" src="${escapeHtml(safeUrl)}" controls preload="metadata"></audio>`;
+  } else {
+    preview = `<span class="group-media-file">${escapeHtml(label)}</span>`;
+  }
+  return `<div class="lightweight-media-item">${preview}${lightweightDownloadButtonHtml(msgId, mediaIndex)}</div>`;
+}
+
+async function startLightweightDownload(msgId: string, mediaIndex: number | null, url: string | null): Promise<void> {
+  const key = mediaIndex === null ? `${msgId}:url:${url}` : `${msgId}:${mediaIndex}`;
+  if (lightweightDownloadsInFlight.has(key)) return;
+  lightweightDownloadsInFlight.add(key);
+  rerenderPreservingScroll();
+  try {
+    await invoke<LightweightDownloadResult>("save_lightweight_media", {
+      messageId: msgId,
+      mediaIndex,
+      url,
+    });
+  } catch (err) {
+    // Backend sudah mengirim toast gagal yang jujur; jangan tampilkan
+    // pemberitahuan kedua yang menutupi penyebabnya.
+    console.warn("Unduhan Mode Ringan gagal", err);
+  } finally {
+    lightweightDownloadsInFlight.delete(key);
+    rerenderPreservingScroll();
+  }
+}
+
+function isDownloadableFileUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    const path = u.pathname.toLowerCase();
+    return /\.(zip|rar|7z|tar|gz|pdf|docx?|xlsx?|pptx?|csv|txt|md|json|apk|mp4|mov|webm|mkv|mp3|wav|m4a|ogg|png|jpe?g|webp|gif|svg)$/.test(path)
+      || /download|attachment/.test(path);
+  } catch {
+    return false;
+  }
 }
 function unreadKeyForGroup(groupId: string): string {
   return `group:${groupId}`;
@@ -7041,14 +7100,14 @@ function renderDownloadToast(): string {
   const isDone = downloadToast.status === "completed";
   const isFail = downloadToast.status === "failed";
   const label = isStarted
-    ? t("正在下载：{0}", downloadToast.filename)
+    ? `Mengunduh: ${downloadToast.filename}`
     : isDone
-      ? t("下载完成：{0}", downloadToast.filename)
-      : t("下载失败：{0}{1}", downloadToast.filename, downloadToast.error ? `（${downloadToast.error}）` : "");
+      ? `Unduhan selesai: ${downloadToast.filename}${downloadToast.locationLabel ? ` — masuk ${downloadToast.locationLabel}` : ""}`
+      : `Unduhan gagal: ${downloadToast.filename}${downloadToast.error ? ` (${downloadToast.error})` : ""}`;
   return `
     <div id="download-toast" class="download-toast ${isFail ? "error" : isDone ? "success" : ""}" role="status" aria-live="polite">
       <span class="download-toast-text" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-      ${isDone ? `<button id="download-reveal-btn" class="download-toast-action" data-download-id="${downloadToast.id}" type="button">${tHtml("在文件夹中显示")}</button>` : ""}
+      ${isDone && downloadToast.id > 0 ? `<button id="download-reveal-btn" class="download-toast-action" data-download-id="${downloadToast.id}" type="button">${tHtml("在文件夹中显示")}</button>` : ""}
       <button id="download-close-btn" class="download-toast-close" type="button" aria-label="${tHtml("关闭下载提示")}">✕</button>
     </div>
   `;
@@ -7161,7 +7220,7 @@ async function exportConversationMarkdown(
     }>("export_chat_markdown", { filename, content });
     if (res.savedPath) {
       if (snapshot) {
-        snapshot.notice = t("已导出至：{0}", res.savedPath);
+        snapshot.notice = `Sudah tersimpan: ${res.savedPath}`;
         rerenderPreservingScroll();
       }
       return;
@@ -7239,15 +7298,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                 const userMedia = msg.media ?? [];
                 const userMediaHtml =
                   userMedia.length > 0
-                    ? `<div class="direct-user-media">
-                        ${userMedia
-                          .map((m) =>
-                            m.kind === "image" && m.url
-                              ? `<img class="direct-user-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />`
-                              : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`
-                          )
-                          .join("")}
-                      </div>`
+                    ? `<div class="direct-user-media">${userMedia.map((m, mediaIndex) => renderLightweightMediaHtml(msg.id, m, mediaIndex)).join("")}</div>`
                     : "";
                 return `
                   ${timeDividerHtml}
@@ -7278,19 +7329,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               const mediaItems = msg.media ?? [];
               const mediaHtml =
                 mediaItems.length > 0
-                  ? `<div class="group-msg-media">
-                      ${mediaItems
-                        .map((m) => {
-                          if (m.kind === "image") {
-                            return `<a class="group-media-img-link" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer"><img class="group-media-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
-                          }
-                          if (m.kind === "video") {
-                            return `<video class="group-media-video" src="${escapeHtml(safeMediaUrl(m.url))}" controls preload="metadata"></video>`;
-                          }
-                          return `<a class="group-media-file" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
-                        })
-                        .join("")}
-                    </div>`
+                  ? `<div class="group-msg-media">${mediaItems.map((m, mediaIndex) => renderLightweightMediaHtml(msg.id, m, mediaIndex)).join("")}</div>`
                   : "";
               const bodyContent =
                 msg.content.trim() || mediaHtml
@@ -8735,7 +8774,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       .map(escapeHtml)
                       .join(" · @")}</div>`
                   : "";
-              const userMediaHtml = (msg.media ?? []).length > 0 ? `<div class="direct-user-media">${(msg.media ?? []).map((m) => m.kind === "image" && m.url ? `<img class="direct-user-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />` : m.kind === "video" && m.url ? `<video class="group-media-video" src="${escapeHtml(safeMediaUrl(m.url))}" controls preload="metadata"></video>` : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`).join("")}</div>` : "";
+              const userMediaHtml = (msg.media ?? []).length > 0 ? `<div class="direct-user-media">${(msg.media ?? []).map((m, mediaIndex) => renderLightweightMediaHtml(msg.id, m, mediaIndex)).join("")}</div>` : "";
               return `
                 ${timeDividerHtml}
                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
@@ -8782,19 +8821,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             const mediaItems = msg.media ?? [];
             const mediaHtml =
               mediaItems.length > 0
-                ? `<div class="group-msg-media">
-                    ${mediaItems
-                      .map((m) => {
-                        if (m.kind === "image") {
-                          return `<a class="group-media-img-link" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(m.name || t("点击查看大图"))}"><img class="group-media-img" src="${escapeHtml(safeMediaUrl(m.url))}" alt="${escapeHtml(m.name || t("生成图片"))}" loading="lazy" /></a>`;
-                        }
-                        if (m.kind === "video") {
-                          return `<video class="group-media-video" src="${escapeHtml(safeMediaUrl(m.url))}" controls preload="metadata"></video>`;
-                        }
-                        return `<a class="group-media-file" href="${escapeHtml(safeMediaUrl(m.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.name || t("查看附件"))}</a>`;
-                      })
-                      .join("")}
-                  </div>`
+                ? `<div class="group-msg-media">${mediaItems.map((m, mediaIndex) => renderLightweightMediaHtml(msg.id, m, mediaIndex)).join("")}</div>`
                 : "";
 
             const bodyContent =
@@ -11504,6 +11531,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#sync-file-download-btn")?.addEventListener("click", () => {
     if (modal.kind !== "sync" || !modal.fileExportResult) return;
     const res = modal.fileExportResult;
+    if (res.savedPath) {
+      if (snapshot) {
+        snapshot.notice = `Sudah tersimpan: ${res.savedPath}`;
+        rerenderPreservingScroll();
+      }
+      return;
+    }
     const blob = new Blob([res.bundleJson], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -13065,6 +13099,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     clearDownloadToastTimer();
     downloadToast = null;
     rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-lightweight-download-msg]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const msgId = btn.dataset.lightweightDownloadMsg || "";
+      const mediaIndex = Number(btn.dataset.lightweightDownloadIndex);
+      if (!msgId || !Number.isInteger(mediaIndex) || mediaIndex < 0) return;
+      void startLightweightDownload(msgId, mediaIndex, null);
+    });
+  });
+  document.querySelectorAll<HTMLAnchorElement>("a.md-link[href]").forEach((link) => {
+    if (!isDownloadableFileUrl(link.href)) return;
+    link.title = "Unduh ke file manager";
+    link.addEventListener("click", (ev) => {
+      const msgEl = link.closest<HTMLElement>("[data-msg-id]");
+      const msgId = msgEl?.dataset.msgId || "";
+      if (!msgId) return;
+      ev.preventDefault();
+      void startLightweightDownload(msgId, null, link.href);
+    });
   });
 
   document.querySelector("#check-update-btn")?.addEventListener("click", async () => {

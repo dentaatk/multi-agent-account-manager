@@ -43,6 +43,7 @@ const APP_COMMANDS: &[&str] = &[
   "cancel_direct_message",
   "retry_direct_message",
   "export_chat_markdown",
+  "save_lightweight_media",
   "set_protocol_capture_enabled",
   "export_protocol_capture",
   "remove_account",

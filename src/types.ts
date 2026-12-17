@@ -405,6 +405,13 @@ export interface DownloadNoticeEvent {
   filename: string;
   status: "started" | "completed" | "failed";
   error?: string | null;
+  locationLabel?: string | null;
+}
+
+export interface LightweightDownloadResult {
+  filename: string;
+  locationLabel: string;
+  downloadId: number | null;
 }
 
 export interface ExportSyncBundleResponse {

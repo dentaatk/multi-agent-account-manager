@@ -27,7 +27,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::Arc;
-#[cfg(desktop)]
 use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
@@ -4654,6 +4653,14 @@ pub struct ExportChatMarkdownResponse {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LightweightDownloadResult {
+  pub filename: String,
+  pub location_label: String,
+  pub download_id: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanQrResult {
   pub content: String,
   pub cancelled: bool,
@@ -5021,6 +5028,51 @@ pub struct SessionManager {
     std::sync::Mutex<HashMap<(ProviderId, String, String), tokio::sync::oneshot::Sender<()>>>,
   cue_listeners: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
   inner: Mutex<InnerState>,
+}
+
+
+fn percent_encoding_decode(raw: &str) -> Vec<u8> {
+  let bytes = raw.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if bytes[i] == b'%' && i + 2 < bytes.len() {
+      let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or_default();
+      if let Ok(value) = u8::from_str_radix(hex, 16) {
+        out.push(value);
+        i += 3;
+        continue;
+      }
+    }
+    out.push(bytes[i]);
+    i += 1;
+  }
+  out
+}
+
+fn percent_encoding_decode_str(raw: &str) -> String {
+  String::from_utf8_lossy(&percent_encoding_decode(raw)).to_string()
+}
+
+fn parse_content_disposition_filename(raw: &str) -> Option<String> {
+  for part in raw.split(';').skip(1) {
+    let part = part.trim();
+    if let Some(value) = part.strip_prefix("filename*=") {
+      let value = value.trim().trim_matches('"');
+      let encoded = value.rsplit("''").next().unwrap_or(value);
+      let decoded = percent_encoding_decode_str(encoded);
+      if !decoded.trim().is_empty() {
+        return Some(decoded);
+      }
+    }
+    if let Some(value) = part.strip_prefix("filename=") {
+      let decoded = percent_encoding_decode_str(value.trim().trim_matches('"'));
+      if !decoded.trim().is_empty() {
+        return Some(decoded);
+      }
+    }
+  }
+  None
 }
 
 impl SessionManager {
@@ -13698,8 +13750,13 @@ impl SessionManager {
     };
     #[cfg(not(desktop))]
     let (saved_path, download_id) = {
-      let _ = (app, content);
-      (None, None)
+      let saved = self
+        .save_bytes_to_public_downloads(app, &filename, "text/markdown", content.as_bytes())
+        .await?;
+      (
+        Some(format!("{} ({})", saved.filename, saved.location_label)),
+        saved.download_id,
+      )
     };
 
     Ok(ExportChatMarkdownResponse {
@@ -13707,6 +13764,762 @@ impl SessionManager {
       saved_path,
       download_id,
     })
+  }
+
+  fn lightweight_mime_for_extension(ext: &str) -> Option<&'static str> {
+    Some(match ext.to_ascii_lowercase().as_str() {
+      "png" => "image/png",
+      "jpg" | "jpeg" => "image/jpeg",
+      "webp" => "image/webp",
+      "gif" => "image/gif",
+      "svg" => "image/svg+xml",
+      "bmp" => "image/bmp",
+      "mp4" | "m4v" => "video/mp4",
+      "mov" => "video/quicktime",
+      "webm" => "video/webm",
+      "mkv" => "video/x-matroska",
+      "mp3" => "audio/mpeg",
+      "wav" => "audio/wav",
+      "m4a" => "audio/mp4",
+      "ogg" => "audio/ogg",
+      "pdf" => "application/pdf",
+      "zip" => "application/zip",
+      "rar" => "application/vnd.rar",
+      "7z" => "application/x-7z-compressed",
+      "tar" => "application/x-tar",
+      "gz" => "application/gzip",
+      "json" => "application/json",
+      "txt" | "md" | "csv" => "text/plain",
+      "doc" => "application/msword",
+      "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "xls" => "application/vnd.ms-excel",
+      "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "ppt" => "application/vnd.ms-powerpoint",
+      "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "apk" => "application/vnd.android.package-archive",
+      _ => return None,
+    })
+  }
+
+  fn lightweight_extension_for_mime(mime: &str) -> Option<&'static str> {
+    Some(match mime.trim().to_ascii_lowercase().as_str() {
+      "image/png" => "png",
+      "image/jpeg" => "jpg",
+      "image/webp" => "webp",
+      "image/gif" => "gif",
+      "image/svg+xml" => "svg",
+      "video/mp4" => "mp4",
+      "video/quicktime" => "mov",
+      "video/webm" => "webm",
+      "video/x-matroska" => "mkv",
+      "audio/mpeg" => "mp3",
+      "audio/wav" | "audio/x-wav" => "wav",
+      "audio/mp4" => "m4a",
+      "audio/ogg" => "ogg",
+      "application/pdf" => "pdf",
+      "application/zip" => "zip",
+      "application/json" => "json",
+      "text/plain" => "txt",
+      _ => return None,
+    })
+  }
+
+  fn normalize_lightweight_filename(raw: &str, kind: &str, mime: &str) -> String {
+    let raw_name = raw
+      .rsplit(['/', '\\'])
+      .next()
+      .unwrap_or(raw)
+      .trim();
+    let mut name = Self::sanitize_download_filename(raw_name);
+    if name == "download" || name.is_empty() {
+      name = match kind {
+        "image" => "gambar-musgosip".to_string(),
+        "video" => "video-musgosip".to_string(),
+        "audio" => "audio-musgosip".to_string(),
+        _ => "file-musgosip".to_string(),
+      };
+    }
+    let has_ext = Path::new(&name)
+      .extension()
+      .and_then(|e| e.to_str())
+      .is_some_and(|e| !e.is_empty());
+    if !has_ext {
+      if let Some(ext) = Self::lightweight_extension_for_mime(mime) {
+        name.push('.');
+        name.push_str(ext);
+      }
+    }
+    if name.chars().count() > 180 {
+      let ext = Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+      let keep = 180usize.saturating_sub(ext.chars().count());
+      name = name.chars().take(keep).collect::<String>() + &ext;
+    }
+    name
+  }
+
+  fn normalize_lightweight_mime(
+    kind: &str,
+    filename: &str,
+    media_mime: Option<&str>,
+    response_mime: Option<&str>,
+  ) -> String {
+    let ext = Path::new(filename)
+      .extension()
+      .and_then(|e| e.to_str())
+      .unwrap_or_default();
+    if let Some(mime) = Self::lightweight_mime_for_extension(ext) {
+      return mime.to_string();
+    }
+    for candidate in [response_mime, media_mime].into_iter().flatten() {
+      let clean = candidate
+        .split(';')
+        .next()
+        .unwrap_or(candidate)
+        .trim()
+        .to_ascii_lowercase();
+      if !clean.is_empty()
+        && clean != "application/octet-stream"
+        && clean != "text/html"
+        && clean.contains('/')
+      {
+        return clean;
+      }
+    }
+    match kind {
+      "image" => "image/png".to_string(),
+      "video" => "video/mp4".to_string(),
+      "audio" => "audio/mpeg".to_string(),
+      _ => "application/octet-stream".to_string(),
+    }
+  }
+
+  fn lightweight_host_is_private(host: &str) -> bool {
+    let clean = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if clean == "localhost" || clean.ends_with(".localhost") || clean.ends_with(".local") {
+      return true;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+      return match ip {
+        std::net::IpAddr::V4(v4) => {
+          v4.is_private()
+            || v4.is_loopback()
+            || v4.is_link_local()
+            || v4.is_multicast()
+            || v4.is_unspecified()
+            || v4.is_broadcast()
+        }
+        std::net::IpAddr::V6(v6) => {
+          v6.is_loopback()
+            || v6.is_multicast()
+            || v6.is_unspecified()
+            || v6.is_unique_local()
+            || v6.is_unicast_link_local()
+        }
+      };
+    }
+    false
+  }
+
+  fn lightweight_host_allowed(host: &str, allowed_hosts: &[String]) -> bool {
+    let clean = host.trim().trim_start_matches('.').to_ascii_lowercase();
+    allowed_hosts.iter().any(|raw| {
+      let allowed = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+      !allowed.is_empty() && (clean == allowed || clean.ends_with(&format!(".{allowed}")))
+    })
+  }
+
+  fn emit_lightweight_download_event(
+    app: &AppHandle,
+    id: u64,
+    filename: &str,
+    status: &str,
+    error: Option<&str>,
+    location_label: Option<&str>,
+  ) {
+    let _ = app.emit(
+      "download-event",
+      serde_json::json!({
+        "id": id,
+        "filename": filename,
+        "status": status,
+        "error": error,
+        "locationLabel": location_label,
+      }),
+    );
+  }
+
+  fn format_lightweight_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+      format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+      format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+      format!("{bytes} B")
+    }
+  }
+
+
+  async fn save_bytes_to_public_downloads(
+    &self,
+    app: &AppHandle,
+    filename: &str,
+    mime_type: &str,
+    bytes: &[u8],
+  ) -> Result<LightweightDownloadResult, String> {
+    #[cfg(target_os = "android")]
+    let result: Result<LightweightDownloadResult, String> = async {
+      let cache_base = app
+        .path()
+        .app_cache_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| format!("Folder sementara unduhan tidak tersedia: {e}"))?;
+      let temp_dir = cache_base.join("lightweight-downloads");
+      std::fs::create_dir_all(&temp_dir)
+        .map_err(|e| format!("Tidak dapat membuat folder sementara unduhan: {e}"))?;
+      let temp_path = temp_dir.join(format!("export-{}-{}.part", now_ms(), self.download_counter.fetch_add(1, Ordering::SeqCst)));
+      std::fs::write(&temp_path, bytes)
+        .map_err(|e| format!("Tidak dapat menulis file sementara: {e}"))?;
+      let saved = platform::mobile::save_downloaded_file(
+        app,
+        &temp_path.to_string_lossy(),
+        filename,
+        mime_type,
+      )
+      .await;
+      let _ = std::fs::remove_file(&temp_path);
+      let saved = saved?;
+      Ok(LightweightDownloadResult {
+        filename: saved.filename,
+        location_label: saved.location_label,
+        download_id: None,
+      })
+    }
+    .await;
+    #[cfg(not(target_os = "android"))]
+    let result: Result<LightweightDownloadResult, String> = async {
+      let base_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| format!("Folder unduhan tidak tersedia: {e}"))?;
+      std::fs::create_dir_all(&base_dir)
+        .map_err(|e| format!("Tidak dapat membuat folder unduhan: {e}"))?;
+      let mut dest = base_dir.join(filename);
+      if dest.exists() {
+        let stem = dest.file_stem().and_then(|v| v.to_str()).unwrap_or("unduhan").to_string();
+        let ext = dest.extension().and_then(|v| v.to_str()).map(|v| format!(".{v}")).unwrap_or_default();
+        let mut idx = 1;
+        while dest.exists() {
+          dest = base_dir.join(format!("{stem} ({idx}){ext}"));
+          idx += 1;
+        }
+      }
+      std::fs::write(&dest, bytes)
+        .map_err(|e| format!("Tidak dapat menyimpan ke folder unduhan: {e}"))?;
+      let download_id = self.download_counter.fetch_add(1, Ordering::SeqCst);
+      #[cfg(desktop)]
+      self.record_recent_download(download_id, dest.clone());
+      Ok(LightweightDownloadResult {
+        filename: dest.file_name().and_then(|v| v.to_str()).unwrap_or(filename).to_string(),
+        location_label: "folder Unduhan".to_string(),
+        download_id: if cfg!(desktop) { Some(download_id) } else { None },
+      })
+    }
+    .await;
+    result
+  }
+
+  pub async fn save_lightweight_media(
+    &self,
+    app: &AppHandle,
+    message_id: &str,
+    media_index: Option<usize>,
+    requested_url: Option<&str>,
+  ) -> Result<LightweightDownloadResult, String> {
+    let download_id = self.download_counter.fetch_add(1, Ordering::SeqCst);
+    let result = self
+      .save_lightweight_media_inner(app, download_id, message_id, media_index, requested_url)
+      .await;
+    if let Err(err) = &result {
+      Self::emit_lightweight_download_event(
+        app,
+        download_id,
+        "Mode Ringan",
+        "failed",
+        Some(err),
+        None,
+      );
+    }
+    result
+  }
+
+  async fn save_lightweight_media_inner(
+    &self,
+    app: &AppHandle,
+    download_id: u64,
+    message_id: &str,
+    media_index: Option<usize>,
+    requested_url: Option<&str>,
+  ) -> Result<LightweightDownloadResult, String> {
+    use std::io::Write as _;
+
+    // Cari media hanya dari pesan yang memang tersimpan. Frontend tidak
+    // bisa menyuruh backend mengunduh URL sembarangan.
+    let (media, account_key, account, allowed_hosts, entry_url) = {
+      let locked = self.inner.lock().await;
+      let mut found: Option<(GroupMediaAttachment, Option<AccountKey>)> = None;
+      for chat in &locked.store.cue_direct_chats {
+        let provider_id = chat
+          .provider_id
+          .clone()
+          .unwrap_or_else(ProviderId::cue);
+        let direct_key = AccountKey {
+          provider_id,
+          uuid: chat.account_uuid.clone(),
+        };
+        let archived = chat
+          .archived_topics
+          .iter()
+          .flat_map(|topic| topic.messages.iter());
+        for msg in chat.messages.iter().chain(archived) {
+          if msg.id != message_id {
+            continue;
+          }
+          let key = msg.sender.clone().or_else(|| Some(direct_key.clone()));
+          if let Some(index) = media_index {
+            if let Some(item) = msg.media.get(index) {
+              found = Some((item.clone(), key));
+            }
+          } else if let Some(url) = requested_url.map(str::trim).filter(|s| !s.is_empty()) {
+            if msg.content.contains(url) || msg.media.iter().any(|m| m.url == url) {
+              found = Some((
+                GroupMediaAttachment {
+                  kind: "file".to_string(),
+                  url: url.to_string(),
+                  mime_type: None,
+                  name: None,
+                },
+                key,
+              ));
+            }
+          }
+          break;
+        }
+        if found.is_some() {
+          break;
+        }
+      }
+      if found.is_none() {
+        for group in &locked.store.group_chats {
+          for msg in &group.messages {
+            if msg.id != message_id {
+              continue;
+            }
+            let key = msg
+              .sender
+              .clone()
+              .or_else(|| msg.targets.first().cloned())
+              .or_else(|| group.members.first().cloned());
+            if let Some(index) = media_index {
+              if let Some(item) = msg.media.get(index) {
+                found = Some((item.clone(), key));
+              }
+            } else if let Some(url) = requested_url.map(str::trim).filter(|s| !s.is_empty()) {
+              if msg.content.contains(url) || msg.media.iter().any(|m| m.url == url) {
+                found = Some((
+                  GroupMediaAttachment {
+                    kind: "file".to_string(),
+                    url: url.to_string(),
+                    mime_type: None,
+                    name: None,
+                  },
+                  key,
+                ));
+              }
+            }
+            break;
+          }
+          if found.is_some() {
+            break;
+          }
+        }
+      }
+      let (media, account_key) = found.ok_or_else(|| {
+        "Media Mode Ringan tidak ditemukan. Muat ulang chat lalu coba lagi.".to_string()
+      })?;
+      let account = account_key.as_ref().and_then(|key| {
+        locked
+          .store
+          .accounts
+          .iter()
+          .find(|acc| acc.provider_id == key.provider_id && acc.uuid == key.uuid)
+          .cloned()
+      });
+      let (allowed_hosts, entry_url) = if let Some(key) = account_key.as_ref() {
+        if let Some(spec) = resolve_provider(&key.provider_id) {
+          let mut hosts = spec.allowed_hosts.clone();
+          if let Ok(entry) = Url::parse(&spec.info.entry_url) {
+            if let Some(host) = entry.host_str() {
+              hosts.push(host.to_string());
+            }
+          }
+          (hosts, Some(spec.info.entry_url.clone()))
+        } else if let Some(custom) = locked
+          .store
+          .custom_providers
+          .iter()
+          .find(|rec| rec.id == key.provider_id.as_str())
+        {
+          let mut hosts = custom.allowed_hosts.clone();
+          if let Ok(entry) = Url::parse(&custom.entry_url) {
+            if let Some(host) = entry.host_str() {
+              hosts.push(host.to_string());
+            }
+          }
+          (hosts, Some(custom.entry_url.clone()))
+        } else {
+          (Vec::new(), None)
+        }
+      } else {
+        (Vec::new(), None)
+      };
+      (media, account_key, account, allowed_hosts, entry_url)
+    };
+
+    let raw_url = media.url.trim().to_string();
+    if raw_url.starts_with("blob:") {
+      return Err(
+        "File blob lama sudah tidak tersedia di Mode Ringan. Buka Mode Asli lalu unduh dari sana."
+          .to_string(),
+      );
+    }
+
+    let initial_mime = Self::normalize_lightweight_mime(
+      &media.kind,
+      media.name.as_deref().unwrap_or_default(),
+      media.mime_type.as_deref(),
+      None,
+    );
+    let mut filename = Self::normalize_lightweight_filename(
+      media.name.as_deref().unwrap_or_default(),
+      &media.kind,
+      &initial_mime,
+    );
+    Self::emit_lightweight_download_event(app, download_id, &filename, "started", None, None);
+
+    let cache_base = app
+      .path()
+      .app_cache_dir()
+      .or_else(|_| app.path().app_data_dir())
+      .map_err(|e| format!("Folder sementara unduhan tidak tersedia: {e}"))?;
+    let temp_dir = cache_base.join("lightweight-downloads");
+    std::fs::create_dir_all(&temp_dir)
+      .map_err(|e| format!("Tidak dapat membuat folder sementara unduhan: {e}"))?;
+    let temp_path = temp_dir.join(format!("download-{download_id}-{}.part", now_ms()));
+    let cleanup_temp = |path: &Path| {
+      let _ = std::fs::remove_file(path);
+    };
+
+    let mut final_mime = initial_mime;
+    let write_result: Result<(), String> = async {
+      if let Some(rest) = raw_url.strip_prefix("data:") {
+        let (meta, payload) = rest
+          .split_once(',')
+          .ok_or_else(|| "Data media Mode Ringan rusak".to_string())?;
+        let data_mime = meta.split(';').next().unwrap_or_default().trim();
+        if !data_mime.is_empty() {
+          final_mime = Self::normalize_lightweight_mime(
+            &media.kind,
+            &filename,
+            Some(data_mime),
+            None,
+          );
+          filename = Self::normalize_lightweight_filename(&filename, &media.kind, &final_mime);
+        }
+        let bytes = if meta.to_ascii_lowercase().contains(";base64") {
+          use base64::Engine as _;
+          base64::engine::general_purpose::STANDARD
+            .decode(payload.trim())
+            .map_err(|_| "Data media Mode Ringan tidak dapat dibaca".to_string())?
+        } else {
+          percent_encoding_decode(payload)
+        };
+        if bytes.is_empty() {
+          return Err("Media Mode Ringan kosong".to_string());
+        }
+        if bytes.len() as u64 > 8 * 1024 * 1024 * 1024 {
+          return Err("File melebihi batas ukuran 8 GB".to_string());
+        }
+        std::fs::write(&temp_path, &bytes)
+          .map_err(|e| format!("Tidak dapat menulis file sementara: {e}"))?;
+        return Ok(());
+      }
+
+      let mut current_url = if raw_url.starts_with("https://") || raw_url.starts_with("http://") {
+        Url::parse(&raw_url).map_err(|_| "Alamat media Mode Ringan tidak valid".to_string())?
+      } else if raw_url.starts_with('/') {
+        let base = entry_url
+          .as_deref()
+          .ok_or_else(|| "Alamat relatif media tidak dapat diselesaikan".to_string())?;
+        Url::parse(base)
+          .and_then(|base_url| base_url.join(&raw_url))
+          .map_err(|_| "Alamat relatif media tidak valid".to_string())?
+      } else {
+        return Err("Alamat media Mode Ringan tidak didukung".to_string());
+      };
+
+      // Rute akun fail-closed: proxy rusak memblokir, VPN rute akun harus
+      // benar-benar nyala. Jangan diam-diam direct sampai IP asli bocor.
+      let proxy_url = if let Some(acc) = account.as_ref() {
+        if acc.route_mode.as_deref() == Some("vpn") {
+          #[cfg(target_os = "android")]
+          {
+            let status = platform::mobile::vpn_status(app).await?;
+            if !status.active {
+              return Err(
+                "VPN Proton belum nyala. Unduhan diblokir agar IP asli tidak bocor; nyalakan VPN dulu."
+                  .to_string(),
+              );
+            }
+          }
+          None
+        } else {
+          Self::resolve_account_effective_proxy(
+            &{
+              let locked = self.inner.lock().await;
+              locked.store.clone()
+            },
+            acc,
+          )?
+        }
+      } else {
+        None
+      };
+      let cookie_header = if let Some(key) = account_key.as_ref() {
+        if account.is_some() {
+          self
+            .read_protocol_cookie_header_for_key(app, key)
+            .await
+            .unwrap_or_default()
+        } else {
+          String::new()
+        }
+      } else {
+        String::new()
+      };
+      let client = crate::protocol_client::build_fresh_protocol_http_client(
+        proxy_url.as_ref(),
+        1800,
+      )?;
+      // Redirect ditangani manual agar cookie akun tidak ikut bocor ke
+      // host CDN/pihak ketiga.
+      let mut response = None;
+      for _hop in 0..=5 {
+        if !matches!(current_url.scheme(), "https" | "http") {
+          return Err("Alamat unduhan Mode Ringan tidak didukung".to_string());
+        }
+        if !current_url.username().is_empty() || current_url.password().is_some() {
+          return Err("Alamat unduhan berisi kredensial dan ditolak".to_string());
+        }
+        let host = current_url
+          .host_str()
+          .ok_or_else(|| "Alamat unduhan tidak memiliki host".to_string())?;
+        if Self::lightweight_host_is_private(host) {
+          return Err("Alamat unduhan lokal/privat ditolak".to_string());
+        }
+        let mut request = client
+          .get(current_url.clone())
+          .header(reqwest::header::ACCEPT, "*/*");
+        if current_url.scheme() == "https"
+          && !cookie_header.trim().is_empty()
+          && Self::lightweight_host_allowed(host, &allowed_hosts)
+        {
+          request = request.header(reqwest::header::COOKIE, &cookie_header);
+        }
+        let resp = request
+          .send()
+          .await
+          .map_err(|e| format!("Gagal mengunduh dari server: {}", crate::protocol_client::format_reqwest_error(&e)))?;
+        if resp.status().is_redirection() {
+          let location = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| "Server mengalihkan unduhan tanpa alamat tujuan".to_string())?;
+          current_url = current_url
+            .join(location)
+            .map_err(|_| "Alamat pengalihan unduhan tidak valid".to_string())?;
+          continue;
+        }
+        response = Some(resp);
+        break;
+      }
+      let mut resp = response.ok_or_else(|| "Terlalu banyak pengalihan unduhan".to_string())?;
+      if !resp.status().is_success() {
+        return Err(format!(
+          "Server menolak unduhan (HTTP {}). Buka Mode Asli lalu unduh dari sana bila sesi sudah kedaluwarsa.",
+          resp.status().as_u16()
+        ));
+      }
+      if let Some(disposition) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+      {
+        if let Some(name) = parse_content_disposition_filename(disposition) {
+          filename = Self::normalize_lightweight_filename(&name, &media.kind, &final_mime);
+        }
+      } else if media.name.as_deref().unwrap_or_default().trim().is_empty() {
+        if let Some(segment) = current_url
+          .path_segments()
+          .and_then(|mut segments| segments.rfind(|s| !s.is_empty()))
+        {
+          let decoded = percent_encoding_decode_str(segment);
+          if decoded.contains('.') {
+            filename = Self::normalize_lightweight_filename(&decoded, &media.kind, &final_mime);
+          }
+        }
+      }
+      let response_mime = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
+      final_mime = Self::normalize_lightweight_mime(
+        &media.kind,
+        &filename,
+        media.mime_type.as_deref(),
+        response_mime.as_deref(),
+      );
+      filename = Self::normalize_lightweight_filename(&filename, &media.kind, &final_mime);
+      let expected = resp.content_length();
+      if expected.is_some_and(|len| len > 8 * 1024 * 1024 * 1024) {
+        return Err("File melebihi batas ukuran 8 GB".to_string());
+      }
+      let mut file = std::fs::File::create(&temp_path)
+        .map_err(|e| format!("Tidak dapat membuat file sementara: {e}"))?;
+      let mut downloaded: u64 = 0;
+      let mut last_progress = std::time::Instant::now();
+      while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Unduhan terputus: {}", crate::protocol_client::format_reqwest_error(&e)))?
+      {
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > 8 * 1024 * 1024 * 1024 {
+          return Err("File melebihi batas ukuran 8 GB".to_string());
+        }
+        file.write_all(&chunk)
+          .map_err(|e| format!("Tidak dapat menulis file sementara: {e}"))?;
+        if last_progress.elapsed() >= std::time::Duration::from_millis(700) {
+          last_progress = std::time::Instant::now();
+          let progress = match expected {
+            Some(total) if total > 0 => format!(
+              "{} — {} / {} ({}%)",
+              filename,
+              Self::format_lightweight_size(downloaded),
+              Self::format_lightweight_size(total),
+              ((downloaded.saturating_mul(100)) / total).min(100)
+            ),
+            _ => format!("{} — {}", filename, Self::format_lightweight_size(downloaded)),
+          };
+          Self::emit_lightweight_download_event(app, download_id, &progress, "started", None, None);
+        }
+      }
+      file.flush()
+        .map_err(|e| format!("Tidak dapat menyelesaikan file sementara: {e}"))?;
+      if downloaded == 0 {
+        return Err("Server mengirim file kosong".to_string());
+      }
+      if let Some(total) = expected {
+        if downloaded != total {
+          return Err(format!(
+            "Unduhan tidak lengkap ({downloaded} dari {total} byte), coba lagi"
+          ));
+        }
+      }
+      Ok(())
+    }
+    .await;
+
+    if let Err(err) = write_result {
+      cleanup_temp(&temp_path);
+      return Err(err);
+    }
+
+    #[cfg(target_os = "android")]
+    let saved: Result<LightweightDownloadResult, String> = async {
+      let res = platform::mobile::save_downloaded_file(
+        app,
+        &temp_path.to_string_lossy(),
+        &filename,
+        &final_mime,
+      )
+      .await?;
+      Ok(LightweightDownloadResult {
+        filename: res.filename,
+        location_label: res.location_label,
+        download_id: None,
+      })
+    }
+    .await;
+    #[cfg(not(target_os = "android"))]
+    let saved: Result<LightweightDownloadResult, String> = async {
+        let base_dir = app
+          .path()
+          .download_dir()
+          .or_else(|_| app.path().app_data_dir())
+          .map_err(|e| format!("Folder unduhan tidak tersedia: {e}"))?;
+        std::fs::create_dir_all(&base_dir)
+          .map_err(|e| format!("Tidak dapat membuat folder unduhan: {e}"))?;
+        let mut dest = base_dir.join(&filename);
+        if dest.exists() {
+          let stem = dest
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unduhan")
+            .to_string();
+          let ext = dest
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| format!(".{s}"))
+            .unwrap_or_default();
+          let mut idx = 1;
+          while dest.exists() {
+            dest = base_dir.join(format!("{stem} ({idx}){ext}"));
+            idx += 1;
+          }
+        }
+        std::fs::copy(&temp_path, &dest)
+          .map_err(|e| format!("Tidak dapat menyimpan ke folder unduhan: {e}"))?;
+        #[cfg(desktop)]
+        self.record_recent_download(download_id, dest.clone());
+      Ok(LightweightDownloadResult {
+        filename: dest
+          .file_name()
+          .and_then(|s| s.to_str())
+          .unwrap_or(&filename)
+          .to_string(),
+        location_label: "folder Unduhan".to_string(),
+        download_id: if cfg!(desktop) { Some(download_id) } else { None },
+      })
+    }
+    .await;
+    cleanup_temp(&temp_path);
+    let saved = saved?;
+    Self::emit_lightweight_download_event(
+      app,
+      saved.download_id.unwrap_or(0),
+      &saved.filename,
+      "completed",
+      None,
+      Some(&saved.location_label),
+    );
+    Ok(saved)
   }
 
   pub async fn set_protocol_capture_enabled(
@@ -15075,8 +15888,18 @@ impl SessionManager {
     };
     #[cfg(not(desktop))]
     let (saved_path, download_id) = {
-      let _ = app;
-      (None, None)
+      let saved = self
+        .save_bytes_to_public_downloads(
+          app,
+          &filename,
+          "application/octet-stream",
+          bundle_json.as_bytes(),
+        )
+        .await?;
+      (
+        Some(format!("{} ({})", saved.filename, saved.location_label)),
+        saved.download_id,
+      )
     };
 
     Ok(crate::sync_bundle::ExportSyncBundleResponse {
@@ -17040,7 +17863,6 @@ impl SessionManager {
     }
   }
 
-  #[cfg(desktop)]
   fn sanitize_download_filename(raw: &str) -> String {
     let cleaned: String = raw
       .trim()
@@ -27039,6 +27861,45 @@ mod tests {
 
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn lightweight_download_filename_mime_and_host_rules() {
+    assert_eq!(
+      SessionManager::normalize_lightweight_filename("../video final", "video", "video/mp4"),
+      "video final.mp4"
+    );
+    assert_eq!(
+      SessionManager::normalize_lightweight_mime(
+        "video",
+        "clip.mp4",
+        None,
+        Some("application/octet-stream")
+      ),
+      "video/mp4"
+    );
+    assert_eq!(
+      SessionManager::normalize_lightweight_mime("image", "gambar", None, Some("image/webp")),
+      "image/webp"
+    );
+    assert!(SessionManager::lightweight_host_is_private("127.0.0.1"));
+    assert!(SessionManager::lightweight_host_is_private("192.168.1.2"));
+    assert!(!SessionManager::lightweight_host_is_private("cdn.example.com"));
+    assert!(SessionManager::lightweight_host_allowed(
+      "app.hark.com",
+      &["hark.com".to_string()]
+    ));
+    assert!(!SessionManager::lightweight_host_allowed(
+      "hark.com.evil.example",
+      &["hark.com".to_string()]
+    ));
+    assert_eq!(
+      parse_content_disposition_filename(
+        "attachment; filename*=UTF-8''laporan%20final.zip"
+      )
+      .as_deref(),
+      Some("laporan final.zip")
+    );
   }
 
   #[test]

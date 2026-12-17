@@ -538,3 +538,33 @@ pub async fn free_memory(app: &AppHandle) -> Result<serde_json::Value, String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge.0.run_mobile_plugin_async("freeMemory", serde_json::json!({})).await.map_err(|e| e.to_string())
 }
+
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDownloadedFileResponse {
+  pub filename: String,
+  pub location_label: String,
+}
+
+#[cfg(target_os = "android")]
+pub async fn save_downloaded_file(
+  app: &AppHandle,
+  path: &str,
+  filename: &str,
+  mime_type: &str,
+) -> Result<SavedDownloadedFileResponse, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async(
+      "saveDownloadedFile",
+      serde_json::json!({
+        "path": path,
+        "filename": filename,
+        "mimeType": mime_type,
+      }),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
