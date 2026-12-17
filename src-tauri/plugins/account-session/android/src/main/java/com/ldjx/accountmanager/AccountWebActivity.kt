@@ -161,6 +161,7 @@ class AccountWebActivity : AppCompatActivity() {
         val openUri: Uri?,
         val publicDownloads: Boolean,
         val fallbackDir: File?,
+        val locationLabel: String = "Unduhan",
     )
 
     private val fileChooserLauncher = registerForActivityResult(
@@ -595,7 +596,12 @@ class AccountWebActivity : AppCompatActivity() {
                 .replace(Regex("""[:*?"<>|]"""), "_")
                 .trim()
                 .trimStart('.')
-            val base = if (cleaned.isEmpty()) "download_${System.currentTimeMillis()}" else cleaned
+            var base = if (cleaned.isEmpty()) "download_${System.currentTimeMillis()}" else cleaned
+            if (base.length > 180) {
+                val dotIdx = base.lastIndexOf('.')
+                val extPart = if (dotIdx > 0 && base.length - dotIdx <= 10) base.substring(dotIdx) else ""
+                base = base.substring(0, 180 - extPart.length).trimEnd() + extPart
+            }
             val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
             val hasExt = base.contains('.') && base.substringAfterLast('.').length in 1..8
             if (!hasExt && cleanMime.isNotEmpty() && cleanMime != "application/octet-stream") {
@@ -609,13 +615,22 @@ class AccountWebActivity : AppCompatActivity() {
 
         private fun resolveMimeType(filename: String, declaredMime: String?): String {
             val trimmed = declaredMime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            val ext = filename.substringAfterLast('.', "").lowercase()
+            val extMime = if (ext.isNotEmpty()) {
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            } else null
+            // Ekstensi media menentukan galeri: .mp4 bermime octet-stream/
+            // salah keluarga tetap harus jadi video/* agar masuk galeri.
+            if (extMime != null && (extMime.startsWith("video/") ||
+                    extMime.startsWith("image/") || extMime.startsWith("audio/")) &&
+                !trimmed.startsWith(extMime.substringBefore('/'))
+            ) {
+                return extMime
+            }
             if (trimmed.isNotEmpty() && trimmed != "application/octet-stream") {
                 return trimmed
             }
-            val ext = filename.substringAfterLast('.', "").lowercase()
-            if (ext.isNotEmpty()) {
-                MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
-            }
+            if (extMime != null) return extMime
             return trimmed.ifEmpty { "application/octet-stream" }
         }
 
@@ -1350,6 +1365,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun updateBalloon(spec: AndroidAccountSessionSpec) {
         if (!::balloon.isInitialized) return
+        balloon.visibility = View.VISIBLE
         balloonName.text = spec.alias
         balloonAvatar.removeAllViews()
         val active = spec.accounts.firstOrNull { it.uuid == spec.uuid && it.providerId == spec.providerId }
@@ -2666,13 +2682,13 @@ class AccountWebActivity : AppCompatActivity() {
                 // akan tersimpan di database sistem: hanya untuk unduhan publik
                 // HTTPS tanpa cookie, tanpa proxy, VPN mati.
                 if (url.startsWith("https://", ignoreCase = true) && cookieHeader.isNullOrBlank() &&
-                    spec.proxyUrl.isNullOrBlank() && !ProtonVpn.active &&
+                    spec.proxyUrl.isNullOrBlank() && !ProtonVpn.realActive(this) &&
                     enqueueSystemDownload(url, initialName, mimeType, effectiveUa, refererUrl, cookieHeader)
                 ) {
                     showDownloadStatus(
                         AccountSessionLanguage.text(
-                            "Mengunduh ke folder Download: $initialName",
-                            "Downloading to Downloads: $initialName",
+                            "Mengunduh: $initialName (media masuk galeri)",
+                            "Downloading: $initialName (media goes to gallery)",
                         ),
                         canOpen = false, showDir = true, isError = false, autoHide = true,
                     )
@@ -2715,12 +2731,21 @@ class AccountWebActivity : AppCompatActivity() {
                 setNotificationVisibility(
                     DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
                 )
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                // Media masuk folder galeri (Movies/Pictures/Music/MusGosip),
+                // file lain tetap folder Download.
+                val sysMime = resolveMimeType(fileName, mimeType).lowercase()
+                val sysDir = when {
+                    sysMime.startsWith("video/") -> Environment.DIRECTORY_MOVIES
+                    sysMime.startsWith("image/") -> Environment.DIRECTORY_PICTURES
+                    sysMime.startsWith("audio/") -> Environment.DIRECTORY_MUSIC
+                    else -> Environment.DIRECTORY_DOWNLOADS
+                }
+                val sysSub = if (sysDir == Environment.DIRECTORY_DOWNLOADS) fileName else "MusGosip/$fileName"
+                setDestinationInExternalPublicDir(sysDir, sysSub)
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
                 if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
                 if (!cookieHeader.isNullOrBlank()) addRequestHeader("Cookie", cookieHeader)
-                if (!refererUrl.isNullOrBlank()) addRequestHeader("Referer", refererUrl)
             }
             dm.enqueue(request)
             true
@@ -2852,13 +2877,18 @@ class AccountWebActivity : AppCompatActivity() {
                 val finalMime = resolveMimeType(finalName, serverMime)
                 val expectedBytes = conn.contentLengthLong
                 var copiedBytes = 0L
+                val contentEncoding = conn.contentEncoding?.lowercase().orEmpty()
                 val saved = conn.inputStream.use { input ->
                     saveStreamToPublicDownloads(finalName, finalMime) { out ->
                         copiedBytes = copyStreamWithCheck(input, out, sessionGen)
+                        // Cek SEBELUM file dipublikasi ke galeri/Downloads:
+                        // file terpotong tidak boleh tertinggal sebagai file rusak.
+                        if (expectedBytes > 0 && copiedBytes != expectedBytes &&
+                            (contentEncoding.isEmpty() || contentEncoding == "identity")
+                        ) {
+                            throw IllegalStateException("Unduhan terpotong ($copiedBytes dari $expectedBytes byte), coba lagi")
+                        }
                     }
-                }
-                if (expectedBytes > 0 && copiedBytes != expectedBytes) {
-                    throw IllegalStateException("Unduhan terpotong ($copiedBytes dari $expectedBytes byte), coba lagi")
                 }
                 onDownloadCompleted(sessionGen, saved)
             } catch (t: Throwable) {
@@ -3162,20 +3192,50 @@ class AccountWebActivity : AppCompatActivity() {
         val ctx = applicationContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = ctx.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, filename)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                put(MediaStore.Downloads.IS_PENDING, 1)
+            // PENTING galeri: video/gambar/audio WAJIB masuk koleksi media
+            // (Video/Images/Audio) di Movies/Pictures/Music/MusGosip.
+            // Kalau dimasukkan koleksi Downloads, file ada di file manager
+            // tapi galeri tidak menampilkannya.
+            val lowerMime = mimeType.lowercase()
+            val collectionUri: Uri
+            val relativePath: String
+            val locationLabel: String
+            when {
+                lowerMime.startsWith("video/") -> {
+                    collectionUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    relativePath = "${Environment.DIRECTORY_MOVIES}/MusGosip"
+                    locationLabel = "galeri (Movies/MusGosip)"
+                }
+                lowerMime.startsWith("image/") -> {
+                    collectionUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    relativePath = "${Environment.DIRECTORY_PICTURES}/MusGosip"
+                    locationLabel = "galeri (Pictures/MusGosip)"
+                }
+                lowerMime.startsWith("audio/") -> {
+                    collectionUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    relativePath = "${Environment.DIRECTORY_MUSIC}/MusGosip"
+                    locationLabel = "galeri (Music/MusGosip)"
+                }
+                else -> {
+                    collectionUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                    relativePath = Environment.DIRECTORY_DOWNLOADS
+                    locationLabel = "Unduhan"
+                }
             }
-            val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val itemUri = resolver.insert(collectionUri, values)
                 ?: throw IllegalStateException("Tidak dapat membuat file di folder unduhan sistem")
             try {
                 resolver.openOutputStream(itemUri, "w")?.use { out ->
                     writer(out)
                 } ?: throw IllegalStateException("Tidak dapat menulis file unduhan sistem")
                 val doneValues = ContentValues().apply {
-                    put(MediaStore.Downloads.IS_PENDING, 0)
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
                 val updated = resolver.update(itemUri, doneValues, null, null)
                 if (updated <= 0) {
@@ -3193,6 +3253,7 @@ class AccountWebActivity : AppCompatActivity() {
                     openUri = itemUri,
                     publicDownloads = true,
                     fallbackDir = null,
+                    locationLabel = locationLabel,
                 )
             } catch (t: Throwable) {
                 runCatching { resolver.delete(itemUri, null, null) }
@@ -3200,7 +3261,21 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
-        val publicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val preLowerMime = mimeType.lowercase()
+        val preDirType = when {
+            preLowerMime.startsWith("video/") -> Environment.DIRECTORY_MOVIES
+            preLowerMime.startsWith("image/") -> Environment.DIRECTORY_PICTURES
+            preLowerMime.startsWith("audio/") -> Environment.DIRECTORY_MUSIC
+            else -> Environment.DIRECTORY_DOWNLOADS
+        }
+        val preLocationLabel = when (preDirType) {
+            Environment.DIRECTORY_MOVIES -> "galeri (Movies/MusGosip)"
+            Environment.DIRECTORY_PICTURES -> "galeri (Pictures/MusGosip)"
+            Environment.DIRECTORY_MUSIC -> "galeri (Music/MusGosip)"
+            else -> "Unduhan"
+        }
+        val publicBase = Environment.getExternalStoragePublicDirectory(preDirType)
+        val publicDir = if (preDirType == Environment.DIRECTORY_DOWNLOADS) publicBase else File(publicBase, "MusGosip")
         val tryPublic = runCatching {
             if (!publicDir.exists()) publicDir.mkdirs()
             val outFile = createUniqueFile(publicDir, filename)
@@ -3220,6 +3295,7 @@ class AccountWebActivity : AppCompatActivity() {
                 openUri = uri,
                 publicDownloads = true,
                 fallbackDir = publicDir,
+                locationLabel = preLocationLabel,
             )
         }.getOrNull()
         if (tryPublic != null) return tryPublic
@@ -3264,7 +3340,10 @@ class AccountWebActivity : AppCompatActivity() {
             lastDownloadedMime = saved.mimeType
             lastDownloadedFallbackDir = saved.fallbackDir
             val prefix = if (saved.publicDownloads) {
-                AccountSessionLanguage.text("Tersimpan di “Unduhan”: ", "Saved to Downloads: ")
+                AccountSessionLanguage.text(
+                    "Tersimpan di ${saved.locationLabel}: ",
+                    "Saved to ${saved.locationLabel}: ",
+                )
             } else {
                 AccountSessionLanguage.text("Tersimpan (folder unduhan aplikasi): ", "Saved to app downloads: ")
             }

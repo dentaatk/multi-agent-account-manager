@@ -1069,7 +1069,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         route_mode,
         timezone,
         avatar_url,
-        custom_avatar_url: obj.get("customAvatarUrl").and_then(|v| v.as_str()).map(ToString::to_string),
+        custom_avatar_url: item_obj.get("customAvatarUrl").and_then(|v| v.as_str()).map(ToString::to_string),
         quota_text,
         quota_percent,
         quota_detail,

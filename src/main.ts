@@ -11622,7 +11622,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const openPopup = () => {
         const uuid = row.dataset.switchUuid;
         if (!uuid) return;
-        suppressClickUntil = Date.now() + 1500;
+        if (accountInfoPopup) return;
+        suppressClickUntil = Date.now() + 400;
         accountInfoPopup = { providerId: resolveElementProviderId(row, provider.id), uuid };
         render();
       };

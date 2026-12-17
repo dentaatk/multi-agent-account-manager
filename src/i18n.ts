@@ -19,7 +19,7 @@ function loadLanguage(): AppLanguage {
   const navLang = navigator.language.toLowerCase();
   if (navLang.startsWith("zh")) return "zh-CN";
   if (navLang.startsWith("id") || navLang.startsWith("in")) return "id";
-  return "en";
+  return "id";
 }
 
 let language = loadLanguage();

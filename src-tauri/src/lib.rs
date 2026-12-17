@@ -1637,13 +1637,14 @@ async fn reset_site_adapter_overrides(
 }
 
 #[derive(serde::Serialize)]
-struct VpnState { active: bool, message: Option<String>, config: Option<String> }
+#[serde(rename_all = "camelCase")]
+struct VpnState { active: bool, verified: bool, has_config: bool, message: Option<String> }
 
 #[tauri::command]
 async fn vpn_start(app: AppHandle, config: String) -> Result<VpnState, String> {
   #[cfg(target_os = "android")]
   { let r = platform::mobile::vpn_start(&app, &config).await?;
-    return Ok(VpnState { active: r.active, message: r.message, config: r.config }); }
+    return Ok(VpnState { active: r.active, verified: r.verified, has_config: r.has_config, message: r.message }); }
   #[cfg(not(target_os = "android"))]
   { let _ = (app, config); Err("VPN hanya di Android".into()) }
 }
@@ -1651,7 +1652,7 @@ async fn vpn_start(app: AppHandle, config: String) -> Result<VpnState, String> {
 async fn vpn_stop(app: AppHandle) -> Result<VpnState, String> {
   #[cfg(target_os = "android")]
   { let r = platform::mobile::vpn_stop(&app).await?;
-    return Ok(VpnState { active: r.active, message: r.message, config: r.config }); }
+    return Ok(VpnState { active: r.active, verified: r.verified, has_config: r.has_config, message: r.message }); }
   #[cfg(not(target_os = "android"))]
   { let _ = app; Err("VPN hanya di Android".into()) }
 }
@@ -1659,9 +1660,9 @@ async fn vpn_stop(app: AppHandle) -> Result<VpnState, String> {
 async fn vpn_status(app: AppHandle) -> Result<VpnState, String> {
   #[cfg(target_os = "android")]
   { let r = platform::mobile::vpn_status(&app).await?;
-    return Ok(VpnState { active: r.active, message: r.message, config: r.config }); }
+    return Ok(VpnState { active: r.active, verified: r.verified, has_config: r.has_config, message: r.message }); }
   #[cfg(not(target_os = "android"))]
-  { let _ = app; Ok(VpnState { active: false, message: None, config: None }) }
+  { let _ = app; Ok(VpnState { active: false, verified: false, has_config: false, message: None }) }
 }
 
 #[tauri::command]

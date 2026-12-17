@@ -509,7 +509,7 @@ pub async fn download_and_install_apk(
 
 #[cfg(target_os = "android")]
 #[derive(Debug, Deserialize)]
-pub struct VpnResponse { pub active: bool, #[serde(default)] pub message: Option<String>, #[serde(default)] pub config: Option<String> }
+pub struct VpnResponse { pub active: bool, #[serde(default)] pub verified: bool, #[serde(default, rename = "hasConfig")] pub has_config: bool, #[serde(default)] pub message: Option<String> }
 
 #[cfg(target_os = "android")]
 pub async fn vpn_start(app: &AppHandle, config: &str) -> Result<VpnResponse, String> {
