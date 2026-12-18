@@ -622,6 +622,99 @@ class AccountWebActivity : AppCompatActivity() {
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 
+        // Akal desktop untuk Cue/Manus di Android: UA desktop saja tidak
+        // cukup, situs masih membaca viewport HP, sentuh, dan platform
+        // Android lalu membuang ke landing "Unduh untuk Android".
+        // Skrip document-start ini membuat halaman non-login terlihat
+        // seperti Chrome desktop: viewport layout 1280 (di-zoom-out
+        // WebView, bisa pinch-zoom), platform MacIntel, userAgentData
+        // macOS non-mobile, maxTouchPoints 0, layar 1440x900, dan
+        // matchMedia pointer/hover desktop. Halaman login SENGAJA tidak
+        // disentuh: di sana UA Android asli + sinyal asli supaya captcha
+        // Turnstile tetap lolos.
+        private const val CUE_DESKTOP_EMULATION_SCRIPT = """
+            (() => {
+              try {
+                const host = (location.hostname || '').toLowerCase();
+                if (host !== 'cue.im' && !host.endsWith('.cue.im') &&
+                    host !== 'manus.im' && !host.endsWith('.manus.im')) return;
+                if (/^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
+                if (window.__maamCueDesktop) return;
+                window.__maamCueDesktop = true;
+                const def = (obj, key, value) => {
+                  try { Object.defineProperty(obj, key, { get: () => value, configurable: true }); } catch (_) {}
+                };
+                def(navigator, 'platform', 'MacIntel');
+                def(navigator, 'vendor', 'Google Inc.');
+                def(navigator, 'maxTouchPoints', 0);
+                def(navigator, 'hardwareConcurrency', 8);
+                def(navigator, 'deviceMemory', 8);
+                const brands = [
+                  { brand: 'Chromium', version: '136' },
+                  { brand: 'Google Chrome', version: '136' },
+                  { brand: 'Not.A/Brand', version: '99' }
+                ];
+                def(navigator, 'userAgentData', {
+                  brands,
+                  mobile: false,
+                  platform: 'macOS',
+                  getHighEntropyValues: async () => ({
+                    architecture: 'arm',
+                    bitness: '64',
+                    brands,
+                    fullVersionList: brands.map((b) => ({ brand: b.brand, version: b.version + '.0.0.0' })),
+                    mobile: false,
+                    model: '',
+                    platform: 'macOS',
+                    platformVersion: '15.0.0',
+                    uaFullVersion: '136.0.0.0',
+                    wow64: false
+                  }),
+                  toJSON: () => ({ brands, mobile: false, platform: 'macOS' })
+                });
+                def(screen, 'width', 1440);
+                def(screen, 'height', 900);
+                def(screen, 'availWidth', 1440);
+                def(screen, 'availHeight', 900);
+                def(screen, 'colorDepth', 24);
+                def(screen, 'pixelDepth', 24);
+                try { delete window.ontouchstart; } catch (_) {}
+                const origMatchMedia = window.matchMedia.bind(window);
+                window.matchMedia = (query) => {
+                  const q = String(query || '').toLowerCase();
+                  if (/pointer:\s*coarse|any-pointer:\s*coarse|hover:\s*none|any-hover:\s*none/.test(q)) {
+                    return { matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false };
+                  }
+                  if (/pointer:\s*fine|any-pointer:\s*fine|hover:\s*hover|any-hover:\s*hover/.test(q)) {
+                    return { matches: true, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false };
+                  }
+                  return origMatchMedia(query);
+                };
+                const DESKTOP_VIEWPORT = 'width=1280, minimum-scale=0.25, maximum-scale=5, user-scalable=yes';
+                const applyViewport = () => {
+                  try {
+                    let meta = document.querySelector('meta[name="viewport"]');
+                    if (!meta && document.head) {
+                      meta = document.createElement('meta');
+                      meta.setAttribute('name', 'viewport');
+                      document.head.appendChild(meta);
+                    }
+                    if (meta && meta.getAttribute('content') !== DESKTOP_VIEWPORT) {
+                      meta.setAttribute('content', DESKTOP_VIEWPORT);
+                    }
+                  } catch (_) {}
+                };
+                applyViewport();
+                document.addEventListener('DOMContentLoaded', applyViewport, { once: true });
+                try {
+                  new MutationObserver(applyViewport).observe(document.documentElement, {
+                    childList: true, subtree: true, attributes: true, attributeFilter: ['content']
+                  });
+                } catch (_) {}
+              } catch (_) {}
+            })();
+        """
+
         private fun sanitizeAndroidUserAgent(raw: String): String {
             return raw
                 .replace("; wv)", ")")
@@ -836,14 +929,23 @@ class AccountWebActivity : AppCompatActivity() {
                   const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
                   const isCueLanding = (host === 'cue.im' || host.endsWith('.cue.im')) && (path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path));
                   if (isCueLanding) {
-                    // Landing marketing (/, /id, /en): Cue tidak punya web
-                    // app (rute /chat/<uid> 404). Sudah login -> web Manus
-                    // asli (akun sama, tab Agents Cue di sana); belum ->
-                    // pintu login Cue.
+                    // Mode desktop Cue: root cue.im dibuka dengan UA +
+                    // viewport desktop (lihat CUE_DESKTOP_EMULATION_SCRIPT)
+                    // supaya tidak dibuang ke landing unduh Android.
+                    // Locale (/id, /en) dan /login-success dinormalkan ke
+                    // root desktop; belum login -> pintu login (UA Android
+                    // asli, captcha aman); sudah login tetap di root.
                     const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
                     const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-                    location.replace(tok ? 'https://manus.im/app' : '/login');
-                    return makeLoading();
+                    if (!tok) {
+                      location.replace('/login');
+                      return makeLoading();
+                    }
+                    if (path !== '' && path !== '/') {
+                      location.replace('https://cue.im/');
+                      return makeLoading();
+                    }
+                    return JSON.stringify({ auth: true, loggedOut: false, typed, email: window.__maamApiEmail || typed || '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: '' });
                   }
                   if (hasCueTok && /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
                     return makeLoading();
@@ -1959,11 +2061,12 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
-                    // Nyangkut di landing / halaman 404 /chat lama:
-                    // langsung ke pintu masuk (web Manus asli).
-                    if (spec.providerId == "cue" && (isCueLandingPage(url) || isCueDeadChatPage(url))) {
+                    // Nyangkut di landing locale / halaman 404 /chat lama:
+                    // langsung ke root Cue mode desktop. Root sendiri
+                    // dibiarkan tampil (itu pintu desktopnya).
+                    if (spec.providerId == "cue" && (isCueLandingRedirectPage(url) || isCueDeadChatPage(url))) {
                         view.settings.userAgentString = DESKTOP_USER_AGENT
-                        view.loadUrl(spec.entryUrl)
+                        view.loadUrl("https://cue.im/")
                         return
                     }
                     if (spec.providerId == "cue" && ensureCueUserAgent(view)) return
@@ -2093,10 +2196,10 @@ class AccountWebActivity : AppCompatActivity() {
             // UA berubah (mis. Cue lama UA desktop Mac -> Android asli):
             // halaman parkir lama jangan dipulihkan, muat ulang dari pintu
             // masuk supaya captcha dinilai dengan UA yang benar.
-            // Halaman parkir landing Cue jangan dipulihkan: muat ulang
-            // dari pintu masuk (web app agen / login).
+            // Halaman parkir landing locale Cue jangan dipulihkan: muat
+            // ulang dari pintu masuk (root desktop / login).
             val restoredUrl = if (userAgentChanged ||
-                (spec.providerId == "cue" && (isCueLandingPage(cached?.url) || isCueDeadChatPage(cached?.url)))
+                (spec.providerId == "cue" && (isCueLandingRedirectPage(cached?.url) || isCueDeadChatPage(cached?.url)))
             ) null else cached?.url
             applyAndroidProxyIfNeeded(spec.proxyUrl, onError = { msg ->
                 AccountSessionCoordinator.emitSessionFailed(spec.switchSeq, spec.viewInstanceId, msg)
@@ -2259,6 +2362,13 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (view !== popupWebView || !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
+                    return
+                }
+                if (spec.providerId == "cue") ensureCueUserAgent(view)
+            }
+
             override fun onPageCommitVisible(view: WebView, url: String) {
                 if (view !== popupWebView || !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
                     return
@@ -2388,6 +2498,14 @@ class AccountWebActivity : AppCompatActivity() {
         val path = (uri.path ?: "").lowercase()
         return path == "/login-success" ||
             Regex("^/(?:[a-z]{2}(?:-[a-z]{2})?)?/?$").matches(path)
+    }
+
+    // Landing yang harus dinormalkan ke root desktop: locale (/id, /en)
+    // dan /login-success. Root / sendiri adalah pintu desktop Cue.
+    private fun isCueLandingRedirectPage(url: String?): Boolean {
+        if (!isCueLandingPage(url)) return false
+        val path = url?.let { runCatching { Uri.parse(it).path }.getOrNull() }.orEmpty()
+        return path.isNotEmpty() && path != "/"
     }
 
     // Rute /chat/<uid> di cue.im tidak ada (404): halaman parkir lama
@@ -2660,6 +2778,29 @@ class AccountWebActivity : AppCompatActivity() {
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                if (spec.providerId == "cue") {
+                    // Layout desktop 1280 di layar HP: izinkan pinch-zoom
+                    // supaya teks kecilnya tetap bisa dibaca/diketuk.
+                    setSupportZoom(true)
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                }
+            }
+            if (spec.providerId == "cue" &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            ) {
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        CUE_DESKTOP_EMULATION_SCRIPT,
+                        setOf(
+                            "https://cue.im",
+                            "https://*.cue.im",
+                            "https://manus.im",
+                            "https://*.manus.im",
+                        ),
+                    )
+                }
             }
             if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 runCatching {
@@ -2805,6 +2946,32 @@ class AccountWebActivity : AppCompatActivity() {
                 raw,
             )
             return true
+        }
+        // Cue mode desktop: cegat navigasi SEBELUM halaman sempat
+        // membuang ke landing unduh Android. Landing locale dan rute
+        // /chat lama dinormalkan ke root desktop; halaman login memakai
+        // UA Android asli (captcha), halaman lain UA desktop.
+        if (spec.providerId == "cue") {
+            val host = uri.host?.lowercase().orEmpty()
+            if (host == "cue.im" || host.endsWith(".cue.im") ||
+                host == "manus.im" || host.endsWith(".manus.im")
+            ) {
+                val target = if (isCueLandingRedirectPage(raw) || isCueDeadChatPage(raw)) {
+                    "https://cue.im/"
+                } else {
+                    raw
+                }
+                val desired = if (isCueAuthPage(target)) {
+                    cueMobileUserAgent(view)
+                } else {
+                    DESKTOP_USER_AGENT
+                }
+                if (target != raw || view.settings.userAgentString != desired) {
+                    view.settings.userAgentString = desired
+                    view.loadUrl(target)
+                    return true
+                }
+            }
         }
         val allowed = AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)
         val navExt = uri.lastPathSegment.orEmpty().lowercase().substringAfterLast('.', "")

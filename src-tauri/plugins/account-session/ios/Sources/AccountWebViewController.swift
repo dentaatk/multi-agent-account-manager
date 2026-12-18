@@ -424,14 +424,93 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   private static let safariUserAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
-  // chatgpt.com dgn UA mobile 404, jadi Dot UA desktop. Cue UA Safari
-  // asli: UA Mac palsu di iPhone membuat captcha Turnstile di
-  // cue.im/login gagal verifikasi; pintu masuk Cue memang /login.
+  // chatgpt.com dgn UA mobile 404, jadi Dot UA desktop. Cue mode
+  // desktop: halaman aplikasi UA Mac + viewport/sinyal desktop supaya
+  // tidak dibuang ke landing unduh; halaman login UA Safari asli
+  // supaya captcha Turnstile cue.im/login tetap lolos.
   private static let desktopUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
-  private static func userAgent(providerId: String) -> String {
-    providerId == "dot" ? desktopUserAgent : safariUserAgent
+  private static func isCueAuthUrl(_ url: URL?) -> Bool {
+    guard let url, let host = url.host?.lowercased() else { return false }
+    guard host == "cue.im" || host.hasSuffix(".cue.im") ||
+      host == "manus.im" || host.hasSuffix(".manus.im") else { return false }
+    let path = url.path.lowercased()
+    return ["/login", "/signin", "/signup", "/auth_landing", "/auth", "/sso", "/verify-phone"]
+      .contains { path == $0 || path.hasPrefix($0 + "/") }
   }
+  private static func isCueLandingRedirectUrl(_ url: URL?) -> Bool {
+    guard let url, let host = url.host?.lowercased() else { return false }
+    guard host == "cue.im" || host.hasSuffix(".cue.im") else { return false }
+    let path = url.path.lowercased()
+    if path == "/login-success" || path.hasPrefix("/chat/") { return true }
+    return path.range(of: #"^/[a-z]{2}(-[a-z]{2})?/?$"#, options: .regularExpression) != nil
+  }
+  private static func userAgent(providerId: String, entryUrl: String? = nil) -> String {
+    if providerId == "dot" { return desktopUserAgent }
+    if providerId == "cue" {
+      let entry = entryUrl.flatMap { URL(string: $0) }
+      return isCueAuthUrl(entry) ? safariUserAgent : desktopUserAgent
+    }
+    return safariUserAgent
+  }
+  // Sinyal desktop untuk Cue/Manus non-login (pasangan skrip Android):
+  // viewport layout 1280, platform MacIntel, tanpa sentuh, layar
+  // 1440x900, matchMedia pointer/hover desktop. Login tidak disentuh.
+  private static let cueDesktopEmulationScript = #"""
+(() => {
+  try {
+    const host = (location.hostname || '').toLowerCase();
+    if (host !== 'cue.im' && !host.endsWith('.cue.im') &&
+        host !== 'manus.im' && !host.endsWith('.manus.im')) return;
+    if (/^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(\/|$)/.test(location.pathname || '')) return;
+    if (window.__maamCueDesktop) return;
+    window.__maamCueDesktop = true;
+    const def = (obj, key, value) => {
+      try { Object.defineProperty(obj, key, { get: () => value, configurable: true }); } catch (_) {}
+    };
+    def(navigator, 'platform', 'MacIntel');
+    def(navigator, 'vendor', 'Apple Computer, Inc.');
+    def(navigator, 'maxTouchPoints', 0);
+    def(screen, 'width', 1440);
+    def(screen, 'height', 900);
+    def(screen, 'availWidth', 1440);
+    def(screen, 'availHeight', 900);
+    try { delete window.ontouchstart; } catch (_) {}
+    const origMatchMedia = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const q = String(query || '').toLowerCase();
+      if (/pointer:\s*coarse|any-pointer:\s*coarse|hover:\s*none|any-hover:\s*none/.test(q)) {
+        return { matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false };
+      }
+      if (/pointer:\s*fine|any-pointer:\s*fine|hover:\s*hover|any-hover:\s*hover/.test(q)) {
+        return { matches: true, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false };
+      }
+      return origMatchMedia(query);
+    };
+    const DESKTOP_VIEWPORT = 'width=1280, minimum-scale=0.25, maximum-scale=5, user-scalable=yes';
+    const applyViewport = () => {
+      try {
+        let meta = document.querySelector('meta[name="viewport"]');
+        if (!meta && document.head) {
+          meta = document.createElement('meta');
+          meta.setAttribute('name', 'viewport');
+          document.head.appendChild(meta);
+        }
+        if (meta && meta.getAttribute('content') !== DESKTOP_VIEWPORT) {
+          meta.setAttribute('content', DESKTOP_VIEWPORT);
+        }
+      } catch (_) {}
+    };
+    applyViewport();
+    document.addEventListener('DOMContentLoaded', applyViewport, { once: true });
+    try {
+      new MutationObserver(applyViewport).observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['content']
+      });
+    } catch (_) {}
+  } catch (_) {}
+})();
+"""#
 
   init(initialSpec: MobileAccountSessionSpec) {
     self.currentSpec = initialSpec
@@ -617,6 +696,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     } else {
       config.preferences.javaScriptEnabled = true
     }
+    if spec.providerId == "cue" {
+      config.userContentController.addUserScript(
+        WKUserScript(source: Self.cueDesktopEmulationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+      )
+    }
     config.userContentController.addUserScript(
       WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     )
@@ -630,7 +714,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     wv.navigationDelegate = self
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
-    wv.customUserAgent = Self.userAgent(providerId: spec.providerId)
+    wv.customUserAgent = Self.userAgent(providerId: spec.providerId, entryUrl: spec.entryUrl)
     wv.translatesAutoresizingMaskIntoConstraints = false
     contentContainer.addSubview(wv)
     NSLayoutConstraint.activate([
@@ -759,6 +843,25 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       decisionHandler(.cancel)
       return
     }
+    // Cue mode desktop: normalkan landing locale/rute mati ke root
+    // desktop dan jaga UA sesuai halaman (login Safari asli untuk
+    // captcha, selain itu desktop) sebelum halaman sempat membuang
+    // ke landing unduh.
+    if currentSpec.providerId == "cue",
+       let host = url.host?.lowercased(),
+       host == "cue.im" || host.hasSuffix(".cue.im") ||
+         host == "manus.im" || host.hasSuffix(".manus.im") {
+      let target = Self.isCueLandingRedirectUrl(url)
+        ? URL(string: "https://cue.im/")!
+        : url
+      let desired = Self.isCueAuthUrl(target) ? Self.safariUserAgent : Self.desktopUserAgent
+      if target != url || webView.customUserAgent != desired {
+        webView.customUserAgent = desired
+        decisionHandler(.cancel)
+        webView.load(URLRequest(url: target))
+        return
+      }
+    }
     if AccountSessionCoordinator.shared.isGoogleOAuthHost(url) && !currentSpec.allowedHosts.contains("*") {
       if currentSpec.providerId != "muse" {
         if webView === popupWebView {
@@ -861,6 +964,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       return nil
     }
     closePopupWebView()
+    if currentSpec.providerId == "cue" {
+      configuration.userContentController.addUserScript(
+        WKUserScript(source: Self.cueDesktopEmulationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+      )
+    }
     configuration.userContentController.addUserScript(
       WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     )
@@ -1336,14 +1444,20 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
       const isCueLanding = (host === 'cue.im' || host.endsWith('.cue.im')) && (path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path));
                         if (isCueLanding) {
-                          // Landing marketing (/, /id, /en): Cue tidak punya web
-                    // app (rute /chat/<uid> 404). Sudah login -> web Manus
-                    // asli (akun sama, tab Agents Cue di sana); belum ->
-                    // pintu login Cue.
+                          // Root cue.im mode desktop: sudah login tetap di
+                          // root, locale dinormalkan ke root, belum login
+                          // -> pintu login Cue.
                     const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
                     const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-                    location.replace(tok ? 'https://manus.im/app' : '/login');
-                          return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+                    if (!tok) {
+                      location.replace('/login');
+                      return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+                    }
+                    if (path !== '' && path !== '/') {
+                      location.replace('https://cue.im/');
+                      return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
+                    }
+                    return JSON.stringify({ auth: true, loggedOut: false, staleSession: false, typed, email: window.__maamApiEmail || typed || '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
                         }
       if (hasCueTok && /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });

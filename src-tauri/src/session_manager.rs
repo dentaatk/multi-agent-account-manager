@@ -1741,14 +1741,20 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
       const isCueLanding = (host === 'cue.im' || host.endsWith('.cue.im')) && (path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path));
                         if (isCueLanding) {
-                          // Landing marketing (/, /id, /en): Cue tidak punya web
-                    // app (rute /chat/<uid> 404). Sudah login -> web Manus
-                    // asli (akun sama, tab Agents Cue di sana); belum ->
-                    // pintu login Cue.
+                          // Root cue.im mode desktop: sudah login tetap di
+                          // root, locale (/id, /en) dinormalkan ke root,
+                          // belum login -> pintu login Cue.
                     const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
                     const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-                    location.replace(tok ? 'https://manus.im/app' : '/login');
-                          return makeLoading();
+                    if (!tok) {
+                      location.replace('/login');
+                      return makeLoading();
+                    }
+                    if (path !== '' && path !== '/') {
+                      location.replace('https://cue.im/');
+                      return makeLoading();
+                    }
+                    return JSON.stringify({ auth: true, loggedOut: false, staleSession: false, pageError: '', typed: typed || phone, email: window.__maamApiEmail || typed || '', displayName: '', avatar: window.__maamApiAvatar || '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey });
                         }
       if (hasCueTok && /^\/(?:login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
         return makeLoading();
@@ -11385,14 +11391,19 @@ impl SessionManager {
       && Self::effective_chat_mode_ringan(acc)
   }
 
-  // Alamat web asli akun Cue: Cue TIDAK punya web app (hanya aplikasi
-  // mobile/desktop; cue.im cuma landing + halaman sign-in, rute
-  // /chat/<uid> 404). Web aslinya yang bisa dibuka = Manus web app
-  // (akun sama, tab Agents (Cue!) ada di sidebar Manus). Belum login
-  // manus.im/app meneruskan ke halaman login sendiri.
+  // Alamat web asli akun Cue: root cue.im dibuka mode desktop
+  // (UA + viewport + sinyal desktop di Android/iOS) supaya tidak
+  // dibuang ke landing unduh Android seperti browser HP. Sudah login
+  // langsung root desktop; belum login pintu login Cue (UA asli
+  // perangkat di sana supaya captcha Turnstile lolos), setelah login
+  // landing locale dinormalkan kembali ke root desktop.
   fn web_entry_url(spec: &crate::providers::ProviderSpec, acc: &AccountRecord) -> String {
     if acc.provider_id.is_cue() {
-      "https://manus.im/app".to_string()
+      if acc.auth_state == AuthState::Authenticated {
+        "https://cue.im/".to_string()
+      } else {
+        "https://cue.im/login".to_string()
+      }
     } else {
       spec.info.entry_url.clone()
     }
