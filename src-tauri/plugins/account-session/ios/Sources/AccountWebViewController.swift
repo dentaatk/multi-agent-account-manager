@@ -1332,38 +1332,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
     }
-    if (host === 'cue.im' || host.endsWith('.cue.im')) {
+    if (host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      const isCueLanding = path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path);
+      const isCueLanding = (host === 'cue.im' || host.endsWith('.cue.im')) && (path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path));
                         if (isCueLanding) {
-                          // Landing marketing (/, /id, /en): bukan web app.
-                          // Cookie sesi ada -> cari agen lalu masuk /chat/<uid>;
-                          // tidak ada/gagal -> pintu login. Guard anti-muter.
-                          const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
-                          const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-                          let lastTry = 0;
-                          try { lastTry = Number(sessionStorage.getItem('__maam_cue_landing_try__') || 0); } catch (_) {}
-                          if (!tok || Date.now() - lastTry < 10000) {
-                            if (!tok) location.replace('/login');
-                            return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
-                          }
-                          try { sessionStorage.setItem('__maam_cue_landing_try__', String(Date.now())); } catch (_) {}
-                          if (!window.__maamCueLandingInflight) {
-                            window.__maamCueLandingInflight = true;
-                            const fetchFn = window.__maamOrigFetch || window.fetch;
-                            fetchFn.call(window, 'https://api.manus.im/agents.v1.AgentsService/ListAgentsV2', {
-                              method: 'POST', credentials: 'include', cache: 'no-store',
-                              headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-product-name': 'manus-agents', 'x-client-type': 'web', authorization: 'Bearer ' + tok },
-                              body: JSON.stringify({ agentsOffset: 0, agentsLimit: 100, channelsOffset: 0, channelsLimit: 1 })
-                            }).then(r => (r && r.ok ? r.json() : null)).then(j => {
-                              const agents = (j && Array.isArray(j.agents)) ? j.agents : [];
-                              const pick = agents.find(a => a && a.isManus && a.sessionUid) || agents.find(a => a && a.sessionUid);
-                              const uid = pick ? String(pick.sessionUid).trim() : '';
-                              if (/^[A-Za-z0-9_-]+$/.test(uid)) location.replace('/chat/' + uid);
-                              else location.replace('/login');
-                            }).catch(() => { location.replace('/login'); })
-                              .finally(() => { window.__maamCueLandingInflight = false; });
-                          }
+                          // Landing marketing (/, /id, /en): Cue tidak punya web
+                    // app (rute /chat/<uid> 404). Sudah login -> web Manus
+                    // asli (akun sama, tab Agents Cue di sana); belum ->
+                    // pintu login Cue.
+                    const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
+                    const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
+                    location.replace(tok ? 'https://manus.im/app' : '/login');
                           return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
                         }
       if (hasCueTok && /^\/(login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {

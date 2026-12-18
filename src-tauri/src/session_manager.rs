@@ -1737,38 +1737,17 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
         return makeLoggedOut(false);
       }
     }
-    if (host === 'cue.im' || host.endsWith('.cue.im')) {
+    if (host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im')) {
       const hasCueTok = /(?:^|;\s*)(?:cue_session_id|session_id)=[^;]+/.test(document.cookie || '');
-      const isCueLanding = path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path);
+      const isCueLanding = (host === 'cue.im' || host.endsWith('.cue.im')) && (path === '' || path === '/login-success' || /^\/(?:[a-z]{2}(?:-[a-z]{2})?)?\/?$/.test(path));
                         if (isCueLanding) {
-                          // Landing marketing (/, /id, /en): bukan web app.
-                          // Cookie sesi ada -> cari agen lalu masuk /chat/<uid>;
-                          // tidak ada/gagal -> pintu login. Guard anti-muter.
-                          const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
-                          const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
-                          let lastTry = 0;
-                          try { lastTry = Number(sessionStorage.getItem('__maam_cue_landing_try__') || 0); } catch (_) {}
-                          if (!tok || Date.now() - lastTry < 10000) {
-                            if (!tok) location.replace('/login');
-                            return makeLoading();
-                          }
-                          try { sessionStorage.setItem('__maam_cue_landing_try__', String(Date.now())); } catch (_) {}
-                          if (!window.__maamCueLandingInflight) {
-                            window.__maamCueLandingInflight = true;
-                            const fetchFn = window.__maamOrigFetch || window.fetch;
-                            fetchFn.call(window, 'https://api.manus.im/agents.v1.AgentsService/ListAgentsV2', {
-                              method: 'POST', credentials: 'include', cache: 'no-store',
-                              headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-product-name': 'manus-agents', 'x-client-type': 'web', authorization: 'Bearer ' + tok },
-                              body: JSON.stringify({ agentsOffset: 0, agentsLimit: 100, channelsOffset: 0, channelsLimit: 1 })
-                            }).then(r => (r && r.ok ? r.json() : null)).then(j => {
-                              const agents = (j && Array.isArray(j.agents)) ? j.agents : [];
-                              const pick = agents.find(a => a && a.isManus && a.sessionUid) || agents.find(a => a && a.sessionUid);
-                              const uid = pick ? String(pick.sessionUid).trim() : '';
-                              if (/^[A-Za-z0-9_-]+$/.test(uid)) location.replace('/chat/' + uid);
-                              else location.replace('/login');
-                            }).catch(() => { location.replace('/login'); })
-                              .finally(() => { window.__maamCueLandingInflight = false; });
-                          }
+                          // Landing marketing (/, /id, /en): Cue tidak punya web
+                    // app (rute /chat/<uid> 404). Sudah login -> web Manus
+                    // asli (akun sama, tab Agents Cue di sana); belum ->
+                    // pintu login Cue.
+                    const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
+                    const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
+                    location.replace(tok ? 'https://manus.im/app' : '/login');
                           return makeLoading();
                         }
       if (hasCueTok && /^\/(?:login|signin|signup|auth_landing|auth|sso|verify-phone)(?:\/|$)/.test(path)) {
@@ -10265,18 +10244,18 @@ impl SessionManager {
           chat.active_topic_title = Some(target_agent.name.clone());
           chat.thread_url = restored
             .thread_url
-            .or_else(|| Some(format!("https://cue.im/chat/{}", target_agent.session_uid)));
+            .or_else(|| Some("https://manus.im/app".to_string()));
           chat.last_remote_event_id = restored.last_remote_event_id;
           chat.messages = restored.messages;
         } else {
           chat.active_topic_id = Some(target_topic_id);
           chat.active_topic_title = Some(target_agent.name.clone());
-          chat.thread_url = Some(format!("https://cue.im/chat/{}", target_agent.session_uid));
+          chat.thread_url = Some("https://manus.im/app".to_string());
           chat.last_remote_event_id = None;
           chat.messages.clear();
         }
       } else if chat.thread_url.is_none() {
-        chat.thread_url = Some(format!("https://cue.im/chat/{}", target_agent.session_uid));
+        chat.thread_url = Some("https://manus.im/app".to_string());
       }
 
       save_store_atomic(&locked.store_path, &locked.store)?;
@@ -11406,34 +11385,14 @@ impl SessionManager {
       && Self::effective_chat_mode_ringan(acc)
   }
 
-  // Alamat web asli akun Cue: cue.im/ itu landing marketing ("Unduh
-  // untuk Android" di HP), bukan web app. Pintu web aslinya halaman
-  // login: cookie sesi ada -> Cue meneruskan ke web app, belum login
-  // -> form sign-in. entry_url desktopAgents itu alur tangkap token
-  // mode Ringan (login-success -> cue://), jangan dipakai mode Asli.
+  // Alamat web asli akun Cue: Cue TIDAK punya web app (hanya aplikasi
+  // mobile/desktop; cue.im cuma landing + halaman sign-in, rute
+  // /chat/<uid> 404). Web aslinya yang bisa dibuka = Manus web app
+  // (akun sama, tab Agents (Cue!) ada di sidebar Manus). Belum login
+  // manus.im/app meneruskan ke halaman login sendiri.
   fn web_entry_url(spec: &crate::providers::ProviderSpec, acc: &AccountRecord) -> String {
     if acc.provider_id.is_cue() {
-      // Sudah login + agen dikenal: langsung web app agennya.
-      // /login dengan cookie sesi justru dibuang Cue ke landing
-      // marketing (/id, "Unduh untuk Android"), bukan web app.
-      let agent = acc
-        .active_cue_agent_uid
-        .as_deref()
-        .and_then(|aid| acc.cue_agents.iter().find(|p| p.agent_uid == aid))
-        .or_else(|| acc.cue_agents.iter().find(|p| p.is_manus))
-        .or_else(|| acc.cue_agents.first());
-      if let Some(uid) = agent
-        .map(|p| p.session_uid.trim())
-        .filter(|uid| {
-          !uid.is_empty()
-            && uid
-              .chars()
-              .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        })
-      {
-        return format!("https://cue.im/chat/{uid}");
-      }
-      "https://cue.im/login".to_string()
+      "https://manus.im/app".to_string()
     } else {
       spec.info.entry_url.clone()
     }
@@ -12223,7 +12182,7 @@ impl SessionManager {
         if let Some(ref prof) = active_cue_agent {
           let chat_ref = &mut locked.store.cue_direct_chats[pos];
           if chat_ref.thread_url.is_none() && !prof.session_uid.is_empty() {
-            chat_ref.thread_url = Some(format!("https://cue.im/chat/{}", prof.session_uid));
+            chat_ref.thread_url = Some("https://manus.im/app".to_string());
           }
           if chat_ref.active_topic_id.is_none() {
             chat_ref.active_topic_id = Some(format!("cue-agent-{}", prof.agent_uid));
@@ -23555,7 +23514,7 @@ impl SessionManager {
             .iter()
             .find(|a| a.provider_id == member_key.provider_id && a.uuid == member_key.uuid)
             .and_then(|a| a.cue_agents.iter().find(|p| p.agent_uid == aid))
-            .map(|p| format!("https://cue.im/chat/{}", p.session_uid))
+            .map(|_| "https://manus.im/app".to_string())
         });
       (locked.app_data_dir.clone(), spec, bound)
     };
@@ -24277,7 +24236,7 @@ impl SessionManager {
             .cue_agents
             .iter()
             .find(|p| p.agent_uid == aid)
-            .map(|p| format!("https://cue.im/chat/{}", p.session_uid))
+            .map(|_| "https://manus.im/app".to_string())
         });
       (true, proxy, acc.timezone.clone(), spec.info.entry_url, bound)
     };
