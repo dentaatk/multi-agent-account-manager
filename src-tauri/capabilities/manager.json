@@ -119,6 +119,7 @@
     "allow-pull-webdav-sync",
     "allow-set-account-avatar",
     "allow-free-ram",
+    "allow-vpn-save-config",
     "allow-vpn-start",
     "allow-vpn-stop",
     "allow-vpn-status"

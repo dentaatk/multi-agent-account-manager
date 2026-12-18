@@ -1658,6 +1658,14 @@ async fn reset_site_adapter_overrides(
 struct VpnState { active: bool, verified: bool, has_config: bool, message: Option<String> }
 
 #[tauri::command]
+async fn vpn_save_config(app: AppHandle, config: String) -> Result<VpnState, String> {
+  #[cfg(target_os = "android")]
+  { let r = platform::mobile::vpn_save_config(&app, &config).await?;
+    return Ok(VpnState { active: r.active, verified: r.verified, has_config: r.has_config, message: r.message }); }
+  #[cfg(not(target_os = "android"))]
+  { let _ = (app, config); Err("VPN hanya di Android".into()) }
+}
+#[tauri::command]
 async fn vpn_start(app: AppHandle, config: String) -> Result<VpnState, String> {
   #[cfg(target_os = "android")]
   { let r = platform::mobile::vpn_start(&app, &config).await?;
@@ -2093,6 +2101,7 @@ pub fn run() {
       get_site_adapters,
       save_site_adapter_overrides,
       reset_site_adapter_overrides,
+      vpn_save_config,
       vpn_start,
       vpn_stop,
       vpn_status,

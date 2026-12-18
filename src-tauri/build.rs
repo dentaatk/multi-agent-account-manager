@@ -91,6 +91,7 @@ const APP_COMMANDS: &[&str] = &[
   "reset_site_adapter_overrides",
   "set_account_avatar",
   "free_ram",
+  "vpn_save_config",
   "vpn_start",
   "vpn_stop",
   "vpn_status",

@@ -518,6 +518,11 @@ pub async fn download_and_install_apk(
 pub struct VpnResponse { pub active: bool, #[serde(default)] pub verified: bool, #[serde(default, rename = "hasConfig")] pub has_config: bool, #[serde(default)] pub message: Option<String> }
 
 #[cfg(target_os = "android")]
+pub async fn vpn_save_config(app: &AppHandle, config: &str) -> Result<VpnResponse, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async("vpnSaveConfig", serde_json::json!({"config": config})).await.map_err(|e| e.to_string())
+}
+#[cfg(target_os = "android")]
 pub async fn vpn_start(app: &AppHandle, config: &str) -> Result<VpnResponse, String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge.0.run_mobile_plugin_async("vpnStart", serde_json::json!({"config": config})).await.map_err(|e| e.to_string())

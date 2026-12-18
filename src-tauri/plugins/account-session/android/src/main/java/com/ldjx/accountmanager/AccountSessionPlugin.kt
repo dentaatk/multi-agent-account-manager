@@ -192,16 +192,23 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun vpnSaveConfig(invoke: Invoke) {
+        val cfg = invoke.parseArgs(VpnArgs::class.java).config
+        thread { try { val msg = ProtonVpn.saveConfig(activity, cfg)
+            invoke.resolve(JSObject().apply { put("active", ProtonVpn.realActive(activity)); put("verified", ProtonVpn.verified); put("hasConfig", ProtonVpn.savedConfig(activity).isNotBlank()); put("message", msg) })
+        } catch (t: Throwable) { invoke.reject(t.message ?: "Config VPN gagal disimpan") } }
+    }
+    @Command
     fun vpnStart(invoke: Invoke) {
         val cfg = invoke.parseArgs(VpnArgs::class.java).config
         thread { try { val msg = ProtonVpn.start(activity, cfg)
-            invoke.resolve(JSObject().apply { put("active", ProtonVpn.realActive(activity)); put("verified", ProtonVpn.verified); put("message", msg) })
+            invoke.resolve(JSObject().apply { put("active", ProtonVpn.realActive(activity)); put("verified", ProtonVpn.verified); put("hasConfig", ProtonVpn.savedConfig(activity).isNotBlank()); put("message", msg) })
         } catch (t: Throwable) { invoke.reject(t.message ?: "VPN gagal nyala") } }
     }
     @Command
     fun vpnStop(invoke: Invoke) {
         thread { try { val msg = ProtonVpn.stop(activity)
-            invoke.resolve(JSObject().apply { put("active", false); put("message", msg) })
+            invoke.resolve(JSObject().apply { put("active", false); put("hasConfig", ProtonVpn.savedConfig(activity).isNotBlank()); put("message", msg) })
         } catch (t: Throwable) { invoke.reject(t.message ?: "VPN gagal mati") } }
     }
     @Command

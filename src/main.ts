@@ -5522,6 +5522,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+
   if (modal.kind === "proxy-pool") {
     const ppModal = modal;
     const pools = state.proxyPools ?? [];
@@ -6897,9 +6898,11 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
 
         <div class="me-section-title">VPN Proton</div>
         <div class="me-section" style="padding:12px">
-          <div class="me-cell-sub" style="margin-bottom:8px">Khusus MusGosip saja. Config lama tetap bisa dipakai.</div>
-          <textarea id="vpn-proton-config" rows="3" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;..." style="width:100%;box-sizing:border-box"></textarea>
-          <div style="display:flex;gap:8px;margin-top:8px">
+          <div class="me-cell-sub" style="margin-bottom:8px">Khusus MusGosip saja. Tempel config sekali, tekan Simpan config. Setelah itu tinggal Nyalakan VPN, tidak perlu tempel lagi.</div>
+          <textarea id="vpn-proton-config" rows="3" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;..." style="width:100%;box-sizing:border-box">${escapeHtml(vpnConfigDraft)}</textarea>
+          <div id="vpn-proton-saved" class="me-cell-sub" style="margin-top:8px">${vpnHasSavedConfig ? "✓ Config tersimpan — tinggal tekan Nyalakan VPN." : "Belum ada config tersimpan."}</div>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button id="vpn-proton-save" class="wx-pill-btn" type="button">Simpan config</button>
             <button id="vpn-proton-on" class="wx-pill-btn primary" type="button">Nyalakan VPN</button>
             <button id="vpn-proton-off" class="wx-pill-btn" type="button">Matikan</button>
           </div>
@@ -7031,6 +7034,10 @@ let suppressClickUntil = 0;
 let suppressListenerInstalled = false;
 let ramFreeBusy = false;
 let ramFreeResult = "";
+// Draf config VPN hanya di memori (rahasia, jangan localStorage) supaya
+// render ulang tidak menghapus tempelan yang belum disimpan.
+let vpnConfigDraft = "";
+let vpnHasSavedConfig = false;
 
 function renderAccountInfoPopup(state: ManagerSnapshot): string {
   if (!accountInfoPopup) return "";
@@ -11725,27 +11732,42 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   {
     const ta = document.querySelector<HTMLTextAreaElement>("#vpn-proton-config");
     const st = document.querySelector<HTMLElement>("#vpn-proton-status");
+    const savedEl = document.querySelector<HTMLElement>("#vpn-proton-saved");
     if (ta && st) {
       let vpnBusy=false;
+      const saveBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-save");
       const onBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-on");
       const offBtn=document.querySelector<HTMLButtonElement>("#vpn-proton-off");
-      const cekVpn=()=>{ if(vpnBusy) return; invoke<{active:boolean;verified?:boolean;hasConfig?:boolean;message?:string}>("vpn_status").then((r)=>{ if(r.hasConfig && !ta.value) ta.placeholder="Config tersimpan (disembunyikan demi keamanan). Tempel config baru untuk mengganti."; if(!vpnBusy) st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); }; cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
+      const setBusy=(busy:boolean)=>{ vpnBusy=busy; if(saveBtn) saveBtn.disabled=busy; if(onBtn) onBtn.disabled=busy; if(offBtn) offBtn.disabled=busy; };
+      const tandaiTersimpan=(has:boolean)=>{ vpnHasSavedConfig=has; if(savedEl) savedEl.textContent=has?"✓ Config tersimpan — tinggal tekan Nyalakan VPN.":"Belum ada config tersimpan."; if(has && !ta.value) ta.placeholder="Config tersimpan (disembunyikan demi keamanan). Tempel config baru lalu Simpan config untuk mengganti."; };
+      ta.addEventListener("input", ()=>{ vpnConfigDraft=ta.value; });
+      const cekVpn=()=>{ if(vpnBusy) return; invoke<{active:boolean;verified?:boolean;hasConfig?:boolean;message?:string}>("vpn_status").then((r)=>{ tandaiTersimpan(Boolean(r.hasConfig)); if(!vpnBusy) st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }).catch(()=>{}); }; cekVpn(); const vpnTimer=setInterval(()=>{ if(!document.body.contains(st)){clearInterval(vpnTimer);return;} cekVpn(); },4000);
+      saveBtn?.addEventListener("click", async () => {
+        if(vpnBusy) return;
+        if(!ta.value.trim() && vpnHasSavedConfig){ st.textContent="Config VPN sudah tersimpan. Tinggal tekan Nyalakan VPN, tidak perlu tempel lagi."; return; }
+        if(!ta.value.trim()){ st.textContent="Tempel config Proton dulu sekali, lalu tekan Simpan config."; ta.focus(); return; }
+        setBusy(true); st.textContent="Menyimpan config...";
+        try { const r = await invoke<{active:boolean;hasConfig?:boolean;message?:string}>("vpn_save_config",{config:ta.value}); tandaiTersimpan(Boolean(r.hasConfig)); vpnConfigDraft=""; ta.value=""; st.textContent=r.message??"Config VPN tersimpan."; }
+        catch(e){ st.textContent=String(e); }
+        finally { setBusy(false); }
+      });
       onBtn?.addEventListener("click", async () => {
-        if(vpnBusy) return; vpnBusy=true; onBtn.disabled=true; if(offBtn) offBtn.disabled=true;
-        st.textContent = "Menyalakan VPN...";
-        try { const r = await invoke<{active:boolean;message?:string}>("vpn_start",{config:ta.value}); st.textContent = r.message ?? (r.active?"VPN nyala":"VPN mati"); }
-        catch(e){ st.textContent = String(e); }
-        finally { vpnBusy=false; onBtn.disabled=false; if(offBtn) offBtn.disabled=false; setTimeout(cekVpn,1500); }
+        if(vpnBusy) return;
+        if(!ta.value.trim() && !vpnHasSavedConfig){ st.textContent="Belum ada config tersimpan. Tempel config Proton sekali, lalu tekan Simpan config."; ta.focus(); return; }
+        setBusy(true); st.textContent="Menyalakan VPN...";
+        // Kotak kosong tidak masalah: backend memakai config tersimpan.
+        try { const r = await invoke<{active:boolean;hasConfig?:boolean;message?:string}>("vpn_start",{config:ta.value}); if(r.hasConfig) tandaiTersimpan(true); vpnConfigDraft=""; ta.value=""; st.textContent=r.message??(r.active?"VPN nyala":"VPN mati"); }
+        catch(e){ st.textContent=String(e); }
+        finally { setBusy(false); setTimeout(cekVpn,1500); }
       });
       offBtn?.addEventListener("click", async () => {
-        if(vpnBusy) return; vpnBusy=true;
-        try { const r = await invoke<{message?:string}>("vpn_stop"); st.textContent = r.message ?? "VPN mati"; }
-        catch(e){ st.textContent = String(e); }
-        finally { vpnBusy=false; }
+        if(vpnBusy) return; setBusy(true);
+        try { const r = await invoke<{hasConfig?:boolean;message?:string}>("vpn_stop"); if(typeof r.hasConfig==="boolean") tandaiTersimpan(r.hasConfig); st.textContent=r.message??"VPN mati"; }
+        catch(e){ st.textContent=String(e); }
+        finally { setBusy(false); }
       });
     }
   }
-
   if (modal.kind === "proxy-pool") {
     document.querySelector<HTMLInputElement>("#relay-enabled-checkbox")?.addEventListener("change", (ev) => {
       if (modal.kind !== "proxy-pool" || modal.relaySaving) return;

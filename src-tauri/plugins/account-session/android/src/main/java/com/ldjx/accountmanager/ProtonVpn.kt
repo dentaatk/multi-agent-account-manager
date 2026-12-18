@@ -127,8 +127,39 @@ object ProtonVpn {
         return msg
     }
 
-    fun start(activity: Activity, rawConfig: String): String {
+    private fun prefs(ctx: Context) =
+        ctx.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
+
+    /**
+     * Simpan config permanen (commit, bukan apply) supaya tidak hilang walau
+     * aplikasi ditutup/dibunuh Android. Config tidak valid tidak menimpa
+     * config lama yang masih bagus.
+     */
+    fun saveConfig(activity: Activity, rawConfig: String): String {
         val configText = normalize(rawConfig)
+        if (configText.isBlank()) {
+            if (savedConfig(activity).isNotBlank())
+                return "Config VPN sudah tersimpan. Tinggal tekan Nyalakan VPN, tidak perlu tempel lagi."
+            throw IllegalStateException("Belum ada config tersimpan. Tempel config Proton sekali, lalu tekan Simpan config.")
+        }
+        if (!configText.contains("[Interface]") || !configText.contains("[Peer]")) {
+            throw IllegalStateException(noteError(IllegalStateException("Config VPN tidak utuh: harus ada [Interface] dan [Peer]. Tempel config Proton yang utuh.")))
+        }
+        try { validate(configText) } catch (t: Throwable) { throw IllegalStateException(noteError(t), t) }
+        val ok = prefs(activity).edit().putString("config", configText).commit()
+        if (!ok) throw IllegalStateException("Config VPN gagal disimpan di HP. Coba tekan Simpan config lagi.")
+        return "Config VPN tersimpan. Lain kali tinggal tekan Nyalakan VPN, tidak perlu tempel lagi."
+    }
+
+    fun start(activity: Activity, rawConfig: String): String {
+        // Kotak kosong = pakai config tersimpan. Ini inti perbaikan: dulu kotak
+        // kosong dikirim apa adanya, jadi pengguna disuruh tempel berulang kali
+        // padahal config sebenarnya sudah tersimpan.
+        val raw = if (normalize(rawConfig).isBlank()) savedConfig(activity) else rawConfig
+        if (normalize(raw).isBlank()) {
+            throw IllegalStateException("Belum ada config tersimpan. Tempel config Proton sekali, lalu tekan Simpan config.")
+        }
+        val configText = normalize(raw)
         if (!configText.contains("[Interface]") || !configText.contains("[Peer]")) {
             throw IllegalStateException(noteError(IllegalStateException("Config VPN tidak utuh: harus ada [Interface] dan [Peer]. Tempel ulang config Proton.")))
         }
@@ -140,8 +171,9 @@ object ProtonVpn {
                 activity, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4712
             )
         }
-        activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
-            .edit().putString("config", configText).apply()
+        // Simpan permanen sebelum izin/nyala, biar config baru tidak hilang
+        // kalau layar izin VPN ditutup di tengah jalan.
+        prefs(activity).edit().putString("config", configText).commit()
         if (VpnService.prepare(activity) != null) {
             activity.runOnUiThread {
                 activity.startActivity(Intent(activity, VpnPermissionActivity::class.java))
@@ -172,8 +204,7 @@ object ProtonVpn {
         be(activity).setState(tunnel, Tunnel.State.UP, config)
         active = true
         verified = false
-        activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
-            .edit().putString("config", configText).apply()
+        prefs(activity).edit().putString("config", configText).commit()
         showNotification(activity)
         val msg = "VPN nyala — khusus MusGosip."
         lastMessage = msg
@@ -232,7 +263,6 @@ object ProtonVpn {
         nm.notify(NOTIF_ID, notif)
     }
 
-    fun savedConfig(activity: Activity): String =
-        activity.getSharedPreferences("musgosip_vpn", Context.MODE_PRIVATE)
-            .getString("config", "") ?: ""
+    fun savedConfig(ctx: Context): String =
+        prefs(ctx).getString("config", "") ?: ""
 }
